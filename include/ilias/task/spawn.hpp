@@ -231,13 +231,14 @@ public:
     // Operator
     auto operator =(const StopHandle &) -> StopHandle & = delete;
     auto operator =(StopHandle &&other) -> StopHandle & = default;
-    auto operator ==(const StopHandle &other) const noexcept -> bool = default;
+    auto operator <=>(const StopHandle &other) const noexcept = default;
 
     explicit operator bool() const noexcept {
         return static_cast<bool>(mPtr);
     }
 protected:
     task::Rc<task::TaskSpawnContextBase> mPtr;
+friend struct std::hash<StopHandle>;
 };
 
 /**
@@ -298,7 +299,7 @@ public:
     // Operator
     auto operator =(const WaitHandle &) -> WaitHandle & = delete;
     auto operator =(WaitHandle &&other) -> WaitHandle & = default;
-    auto operator ==(const WaitHandle &other) const noexcept -> bool = default;
+    auto operator <=>(const WaitHandle &other) const noexcept = default;
 
     // Convert to stop handle
     operator StopHandle() const noexcept {
@@ -315,6 +316,7 @@ private:
     task::Rc<task::TaskSpawnContextBase> mPtr;
 template <Awaitable U>
 friend auto spawn(U awaitable, runtime::CaptureSource source) -> WaitHandle<AwaitableResult<U> >;
+friend struct std::hash<WaitHandle>;
 };
 
 /**
@@ -343,15 +345,7 @@ inline auto spawn(T awaitable, runtime::CaptureSource source = {}) -> WaitHandle
  */
 template <std::invocable Fn>
 inline auto spawn(Fn fn, runtime::CaptureSource source = {}) -> WaitHandle<AwaitableResult<std::invoke_result_t<Fn> > > {
-    if constexpr (std::is_function_v<Fn> || std::is_empty_v<Fn>) { // We didn't need to capture the function
-        return spawn(fn(), source);
-    }
-    else {
-        auto wrapper = [](auto fn) -> std::invoke_result_t<Fn> {
-            co_return co_await fn();
-        };
-        return spawn(wrapper(std::move(fn)), source);
-    }
+    return spawn(coInvoke(std::move(fn)), source);
 }
 
 /**
@@ -378,3 +372,18 @@ public:
 ILIAS_EXPORT_END
 
 ILIAS_NS_END
+
+// Interop with std
+template <>
+struct std::hash<ilias::StopHandle> {
+    auto operator()(const ilias::StopHandle &handle) const noexcept -> std::size_t {
+        return std::hash<void *>{}(handle.mPtr.get());
+    }
+};
+
+template <typename T>
+struct std::hash<ilias::WaitHandle<T> > {
+    auto operator()(const ilias::WaitHandle<T> &handle) const noexcept -> std::size_t {
+        return std::hash<void *>{}(handle.mPtr.get());
+    }
+};

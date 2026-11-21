@@ -17,6 +17,7 @@
 #include <ilias/buffer.hpp> // Buffer
 #include <charconv> // std::from_chars
 #include <variant> // std::variant
+#include <ranges> // views::split
 #include <array>
 #include <span>
 
@@ -204,9 +205,7 @@ public:
      * @return IPAddress4 
      */
     static auto fromUint32NetworkOrder(uint32_t value) -> IPAddress4 {
-        IPAddress4 addr;
-        addr.s_addr = value;
-        return addr;
+        return std::bit_cast<IPAddress4>(value);
     }
 
     /**
@@ -230,37 +229,30 @@ public:
             return Err(std::errc::invalid_argument);
         }
 
-#if 0
-        ::in_addr addr;
-        ::std::array<char, INET_ADDRSTRLEN> buf {};
-        ::memcpy(buf.data(), value.data(), value.size());
-        if (auto res = ::inet_pton(AF_INET, buf.data(), &addr); res == 1) {
-            return addr;
-        }
-        return Err(std::errc::invalid_argument);
-#else   // Parse on our own, for std::string_view, avoid copy
-        ::std::array<uint8_t, sizeof(::in_addr)> array {};
-        auto end = value.data() + value.size();
-        auto ptr = value.data();
-        // Parse xxx.xxx.xxx.xxx
-        for (size_t idx = 0; idx < 4; ++idx) {
-            auto [cur, ec] = std::from_chars(ptr, end, array[idx]);
-            if (ec != std::errc()) {
-                return Err(ec);
-            }
-            if (idx == 3) {
-                if (cur != end) { // Must be end of string
-                    return Err(std::errc::invalid_argument);                    
-                }
-                break;
-            }
-            if (cur == end || *cur != '.') { // End of string or next is not .
+        // Parse on our own, for std::string_view, avoid copy
+        std::array<uint8_t, sizeof(::in_addr)> array{};
+        std::size_t index = 0;
+
+        // Split xxx.xxx.xxx.xxx
+        for (const auto [begin, end] : std::views::split(value, '.')) {
+            if (index >= array.size()) { // Too many elements
                 return Err(std::errc::invalid_argument);
             }
-            ptr = cur + 1; // Skip .
+            std::string_view elem{begin, end};
+            auto [ptr, ec] = std::from_chars(elem.data(), elem.data() + elem.size(), array[index]);
+            if (ec != std::errc{}) {
+                return Err(ec);
+            }
+            if (ptr != elem.data() + elem.size()) { // Not all characters are consumed, it maybe a string like 12a.34.56.78
+                return Err(std::errc::invalid_argument);
+            }
+
+            index += 1;
         }
-        return std::bit_cast<IPAddress4>(array);
-#endif
+        if (index == array.size()) {
+            return std::bit_cast<IPAddress4>(array);
+        }
+        return Err(std::errc::invalid_argument);
     }
 };
 
@@ -323,7 +315,7 @@ public:
      * @return false 
      */
     auto isAny() const -> bool {
-        return IN6_IS_ADDR_UNSPECIFIED(this);
+        return IN6_IS_ADDR_UNSPECIFIED(this); // NOLINT(readability-implicit-bool-conversion)
     }
 
     /**
@@ -333,7 +325,7 @@ public:
      * @return false 
      */
     auto isLoopback() const -> bool {
-        return IN6_IS_ADDR_LOOPBACK(this);
+        return IN6_IS_ADDR_LOOPBACK(this); // NOLINT(readability-implicit-bool-conversion)
     }
 
     /**
@@ -343,7 +335,7 @@ public:
      * @return false 
      */
     auto isMulticast() const -> bool {
-        return IN6_IS_ADDR_MULTICAST(this);
+        return IN6_IS_ADDR_MULTICAST(this); // NOLINT(readability-implicit-bool-conversion)
     }
 
     /**
@@ -353,7 +345,7 @@ public:
      * @return false 
      */
     auto isV4Mapped() const -> bool {
-        return IN6_IS_ADDR_V4MAPPED(this);
+        return IN6_IS_ADDR_V4MAPPED(this); // NOLINT(readability-implicit-bool-conversion)
     }
 
     /**
@@ -448,7 +440,7 @@ public:
             return Err(std::errc::invalid_argument);
         }
 
-#if 1
+        // TODO: Parse ipv6 address on own, avoid copy string
         ::in6_addr addr;
         ::std::array<char, INET6_ADDRSTRLEN> buf {};
         ::memcpy(buf.data(), value.data(), value.size());
@@ -456,8 +448,6 @@ public:
             return addr;
         }
         return Err(std::errc::invalid_argument);
-#endif
-        // TODO: Parse ipv6 address on own, avoid copy string
     }
 };
 
@@ -585,14 +575,13 @@ public:
             return Err(std::errc::invalid_argument);
         }
 
-        if (str.find(':') != std::string_view::npos) {
+        // NOLINTNEXTLINE(readability-container-contains)
+        if (str.find(':') != std::string_view::npos) { // contains need C++23
             ILIAS_TRY(auto res, IPAddress6::fromString(str));
             return IPAddress{res};
         }
-        else {
-            ILIAS_TRY(auto res, IPAddress4::fromString(str));
-            return IPAddress{res};
-        }
+        ILIAS_TRY(auto res, IPAddress4::fromString(str));
+        return IPAddress{res};
     }
 
     /**

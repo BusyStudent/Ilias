@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ilias/runtime/exception.hpp>
 #include <ilias/runtime/executor.hpp>
 #include <ilias/runtime/await.hpp>
 #include <ilias/runtime/coro.hpp>
@@ -16,10 +17,11 @@ ILIAS_NS_BEGIN
 
 namespace task {
 
-using runtime::CoroContext;
-using runtime::CoroHandle;
 using runtime::StopRegistration;
 using runtime::CaptureSource;
+using runtime::ExceptionPtr;
+using runtime::CoroContext;
+using runtime::CoroHandle;
 
 /**
  * @brief tag for when all on tuple
@@ -80,6 +82,8 @@ protected:
     CoroHandle mCaller;
     [[ILIAS_NO_UNIQUE_ADDRESS]]
     CaptureSource mSource; // The source location of the await point
+    [[ILIAS_NO_UNIQUE_ADDRESS]]
+    ExceptionPtr mException; // The exception of the one that failed
     size_t mLeft = 0;
     bool mStopRequested = false;
 };
@@ -94,6 +98,7 @@ public:
     using RawTuple = std::tuple<Ts...>;
 
     auto await_resume() -> Tuple {
+        mException.rethrowIfAny();
         return makeResult(std::make_index_sequence<sizeof...(Ts)>{});
     }
 private:
@@ -151,11 +156,16 @@ inline auto operator co_await(WhenAllSequence<T> &&seq) noexcept {
 ILIAS_EXPORT_BEGIN
 
 /**
- * @brief When All on multiple awaitable
- * 
- * @tparam Ts 
- * @param args 
- * @return The awaitable for when all the given awaitable
+ * @brief Waits for all given awaitables to complete and returns their results.
+ *
+ * @note If any task throws an exception, stop will be requested for the
+ *       remaining tasks, and the exception will be rethrown to the caller.
+ * @warning If multiple tasks throw exceptions, the runtime will call
+ *          `std::terminate()` to abort the program.
+ *
+ * @tparam Ts   Types of the awaitables.
+ * @param  args Awaitables to wait on.
+ * @return An awaitable that yields a tuple containing the results of all tasks.
  */
 template <Awaitable ...Ts>
 [[nodiscard]]
@@ -167,11 +177,14 @@ inline auto whenAll([[ILIAS_CORO_ELIDABLE_ARGUMENT]] Ts && ...args) {
 }
 
 /**
- * @brief When all of the tasks in the sequence is completed, return the result of all tasks.
- * 
- * @tparam T 
- * @param seq The sequence of tasks. (can be empty)
- * @return The vector of the result of all tasks.
+ * @brief Waits for all awaitables in a sequence to complete and returns their results.
+ *
+ * @note If any task throws an exception, stop will be requested for the
+ *       remaining tasks, and the exception will be rethrown to the caller.
+ *
+ * @tparam T   Type of the awaitable sequence.
+ * @param  seq Sequence of awaitables to wait on (may be empty).
+ * @return An awaitable that yields a `std::vector` containing the results of all tasks.
  */
 template <AwaitableSequence T>
 [[nodiscard]]

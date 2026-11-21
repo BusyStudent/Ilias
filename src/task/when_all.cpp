@@ -39,18 +39,39 @@ auto WhenAllAwaiterBase::await_suspend(CoroHandle caller) -> void {
     });
 }
 
-inline auto WhenAllAwaiterBase::onTaskCompleted(CoroContext &_ctxt) noexcept -> void {
+inline 
+auto WhenAllAwaiterBase::onTaskCompleted(CoroContext &_ctxt) noexcept -> void {
     auto &ctxt = static_cast<TaskContext &>(_ctxt);
     auto &self = *static_cast<WhenAllAwaiterBase *>(ctxt.userdata());
     self.mLeft -= 1;
 
     // TRACING: a subtask is completed
     ctxt.tracing().complete();
+
+    // Handle the exception if thrown in body
+    if (auto exp = ctxt.task().takeException(); exp) [[unlikely]] {
+        if (self.mException) { // Already has an exception, fatal
+            ILIAS_TRY_EXCEPTION {
+                self.mException.rethrowIfAny();
+                std::terminate();
+            }
+            ILIAS_CATCH(...) {
+                std::terminate(); 
+            }
+            // Terminate the program
+        }
+
+        self.mException = std::move(exp);
+        // Stop all other tasks
+        for (auto &ctxt : self.mTasks) {
+            ctxt.stop();
+        }
+    }
     if (self.mLeft != 0) {
         return; // Still has some imcomplete tasks
     }
-    if (self.mStopRequested) { // The stop was requested, and all tasks are completed, we enter the stopped state
-        self.mCaller.setStopped();
+    if (self.mStopRequested && !self.mException) { // The stop was requested, and all tasks are completed, we enter the stopped state
+        self.mCaller.setStopped(); // No exception are requires, we need to rethrow it at the caller
         return;
     }
     if (self.mCaller) {

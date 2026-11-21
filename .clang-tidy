@@ -70,7 +70,7 @@ CheckOptions:
   readability-identifier-naming.ClassMemberCase: CamelCase
   readability-identifier-naming.ProtectedMemberPrefix: m
   readability-identifier-naming.PrivateMemberIgnoredRegexp: '^d$'
-  readability-identifier-naming.ParameterIgnoredRegexp: '^_self$'
+  readability-identifier-naming.ParameterIgnoredRegexp: '^^(_self|_ctxt)$'
   readability-identifier-naming.GlobalConstexprVariableCase: UPPER_CASE
   
   readability-trailing-comma.SingleLineCommaPolicy: Remove

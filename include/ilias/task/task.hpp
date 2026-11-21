@@ -20,6 +20,7 @@
 #include <ilias/result.hpp> // Result
 #include <ilias/log.hpp>
 #include <coroutine>
+#include <variant> // std::variant
 #include <chrono> // std::chrono::duration
 
 // HALO attribute for clang
@@ -34,6 +35,13 @@
 #else
     #define ILIAS_CORO_ELIDABLE_ARGUMENT
 #endif // __has_cpp_attribute(clang::coro_await_elidable_argument)
+
+// Lifetime attribute for clang
+#if __has_cpp_attribute(clang::coro_return_type)
+    #define ILIAS_CORO_RETURN_TYPE clang::coro_return_type
+#else
+    #define ILIAS_CORO_RETURN_TYPE
+#endif // __has_cpp_attribute(clang::coro_return_type)
 
 ILIAS_NS_BEGIN
 
@@ -75,6 +83,7 @@ private:
     std::optional<T> mValue;
 };
 
+// Void version
 template <>
 class TaskPromiseBase<void> : public CoroPromise {
 public:
@@ -318,6 +327,7 @@ private:
     ExceptionPtr mException;
     CoroHandle mHandle;
     Option<T> mValue;
+    [[ILIAS_NO_UNIQUE_ADDRESS]]
     Fn mFn; // The function to call
 };
 
@@ -489,6 +499,20 @@ template <typename Clock, typename Duration>
 [[nodiscard]]
 inline auto sleepUntil(std::chrono::time_point<Clock, Duration> timepoint) -> Task<void> {
     return sleep(timepoint - Clock::now());
+}
+
+// Invoke the given callable, avoid dangling if the callable has member (lambda capture)
+template <std::invocable Fn> requires (Awaitable<std::invoke_result_t<Fn> >)
+inline auto coInvoke(Fn fn) {
+    if constexpr (std::is_function_v<Fn> || std::is_empty_v<Fn>) { // We didn't need to capture the function
+        return fn();
+    }
+    else {
+        auto wrapper = [](Fn fn) -> Task<AwaitableResult<std::invoke_result_t<Fn> > > {
+            co_return co_await fn();
+        };
+        return wrapper(std::move(fn));
+    }
 }
 
 // Convert any awaitable types to Task<T>

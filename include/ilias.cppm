@@ -110,6 +110,8 @@ module;
     #include <sys/socket.h>
     #include <sys/poll.h>
     #include <sys/un.h>
+    #include <netinet/udp.h>
+    #include <netinet/tcp.h>
     #include <netinet/in.h>
     #include <arpa/inet.h>
     #include <netdb.h>

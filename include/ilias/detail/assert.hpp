@@ -21,7 +21,7 @@
 #include "format.hpp"
 
 // Assertion
-#if    defined(NDEBUG)
+#if    defined(NDEBUG) || defined(ILIAS_NDEBUG)
     #define ILIAS_ASSERT(x, ...) do { } while (false)
 #elif !defined(ILIAS_ASSERT) // Allow user to replace the internal assert
     #define ILIAS_ASSERT(x, ...) do {            \

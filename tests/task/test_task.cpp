@@ -164,6 +164,16 @@ ILIAS_TEST(Task, Generator) {
     }
 }
 
+TEST(TaskDeathTest, WhenAll) {
+    // Throw multiple exception
+    auto body = []() -> Task<void> {
+        co_await whenAll(throwInput(42), throwInput(42));
+    };
+    ASSERT_DEATH({
+        body().wait();
+    }, "");
+}
+
 ILIAS_TEST(Task, WhenAll) {
     {
         auto [a, b] = co_await whenAll(returnInput(42), returnInput(43));
@@ -187,6 +197,10 @@ ILIAS_TEST(Task, WhenAll) {
             std::this_thread::sleep_for(100ms);
         };
         auto [a, b, c, d] = co_await whenAll(blocking(blockingSleep), blocking(blockingSleep), blocking(blockingSleep), blocking(blockingSleep));
+    }
+    {
+        // Check when all on exception
+        EXPECT_THROW(co_await whenAll(this_coro::suspendForever(), throwInput(42), sleep(20ms)), int);
     }
 
     // Check stopping
@@ -216,6 +230,9 @@ ILIAS_TEST(Task, WhenAny) {
         EXPECT_FALSE(b);
     }
 
+    // Check exception
+    EXPECT_THROW(co_await whenAny(sleep(20ms), throwInput(42)), int);
+
     // Check stopping
     auto handle = spawn([&]() -> Task<void> {
         auto _ = co_await whenAny(sleep(10ms), sleep(20ms));
@@ -229,13 +246,13 @@ ILIAS_TEST(Task, WhenAny) {
 ILIAS_TEST(Task, Executor) {
     auto &&executor = co_await this_coro::executor();
     executor.schedule([]() {
-        std::cout << "Hello from executor!" << std::endl;
+        std::cout << "Hello from executor!" << '\n';
     });
     executor.schedule([i = 114514]() {
-        std::cout << "Hello from executor with value " << i << std::endl;
+        std::cout << "Hello from executor with value " << i << '\n';
     });
     executor.schedule([a = std::string("Hello World")]() {
-        std::cout << "Hello from executor with value " << a << std::endl;
+        std::cout << "Hello from executor with value " << a << '\n';
     });
     co_await this_coro::yield(); // Return to the executor
     co_return;
@@ -244,21 +261,21 @@ ILIAS_TEST(Task, Executor) {
 ILIAS_TEST(Task, Stacktrace) {
     auto fn = []() -> Task<void> {
         auto trace = co_await this_coro::stacktrace() ;
-        std::cout << trace.toString() << std::endl;
+        std::cout << trace.toString() << '\n';
     };
-    std::cout << "Stacktrace for basic fn" << std::endl;
+    std::cout << "Stacktrace for basic fn" << '\n';
     co_await fn();
 
     // Check spawn
-    std::cout << "Stacktrace for spawn fn" << std::endl;
+    std::cout << "Stacktrace for spawn fn" << '\n';
     auto handle = spawn(fn());
     co_await std::move(handle);
 
     // Check with whenAny & whenAll
-    std::cout << "Stacktrace for whenAny" << std::endl;
+    std::cout << "Stacktrace for whenAny" << '\n';
     std::ignore = co_await whenAll(fn());
 
-    std::cout << "Stacktrace for whenAny" << std::endl;
+    std::cout << "Stacktrace for whenAny" << '\n';
     std::ignore = co_await whenAny(fn());
 }
 
