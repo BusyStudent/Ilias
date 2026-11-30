@@ -86,7 +86,7 @@ public:
     auto await_ready() const noexcept -> bool {
         mGen.value() = std::nullopt; // Clear the previous value
         mGen.resume();
-        return mGen.done() || bool(mGen.value()); // Done? or value yielded
+        return mGen.done() || static_cast<bool>(mGen.value()); // Done? or value yielded
     }
 
     auto await_suspend(CoroHandle caller) const noexcept -> void {
@@ -226,7 +226,7 @@ public:
     }
 
     // Swap with other generator
-    auto swap(Generator &other) -> void {
+    auto swap(Generator &other) noexcept -> void {
         return std::swap(mHandle, other.mHandle);
     }
 
@@ -243,8 +243,12 @@ public:
         return *this;
     }
 
+    // Compare
+    auto operator <=>(const Generator &other) const noexcept = default;
+
+    // Check Generator is valid
     explicit operator bool() const noexcept {
-        return bool(mHandle);
+        return static_cast<bool>(mHandle);
     }
 private:
     Generator(handle_type handle) : mHandle(handle) {}

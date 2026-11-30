@@ -137,15 +137,6 @@ public:
         return toUint8Array() == addr.toUint8Array();
     }
 
-
-    /**
-     * @brief Compare two ipv4 addresses
-     * 
-     */
-    auto operator !=(const IPAddress4 &addr) const {
-        return toUint8Array() != addr.toUint8Array();
-    }
-
     /**
      * @brief Get any ipv4 address
      * 
@@ -365,14 +356,6 @@ public:
     }
 
     /**
-     * @brief Compare this ipv6 address with other
-     * 
-     */
-    auto operator !=(const IPAddress6 &other) const {
-        return toUint8Array() != other.toUint8Array();
-    }
-
-    /**
      * @brief Get the any ipv6 address
      * 
      * @return IPAddress6 
@@ -482,6 +465,15 @@ public:
             [](const IPAddress6 &addr) { return addr.toString(); },
         };
         return std::visit(visitor, mData);
+    }
+
+    /**
+     * @brief Convert the address to variant
+     * 
+     * @return std::variant<std::monostate, IPAddress4, IPAddress6> 
+     */
+    auto toVariant() const -> std::variant<std::monostate, IPAddress4, IPAddress6> {
+        return mData;
     }
 
     /**
@@ -642,9 +634,8 @@ struct std::hash<ilias::IPAddress6> {
 template <>
 struct std::hash<ilias::IPAddress> {
     auto operator()(const ilias::IPAddress &addr) const noexcept -> size_t {
-        auto span = addr.bytes();
-        auto view = std::string_view {reinterpret_cast<const char*>(span.data()), span.size()};
-        return std::hash<std::string_view>{}(view);
+        auto var = addr.toVariant();
+        return std::hash<decltype(var)>{}(var);
     }
 };
 

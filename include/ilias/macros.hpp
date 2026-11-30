@@ -43,7 +43,7 @@
 #else
     #define ILIAS_BASIC_TRY_IMPL(var, tmp, ret, ...)           \
         auto &&tmp = (__VA_ARGS__);                            \
-        if (!tmp) {                                            \
+        if (!tmp) [[unlikely]] {                               \
             ret ::ilias::detail::makeErr(std::move(tmp));      \
         }                                                      \
         static_cast<void>(tmp);                                \
@@ -53,7 +53,7 @@
 // Impl TRYV...
 #define ILIAS_BASIC_TRYV_IMPL(ret, ...)                        \
     do {                                                       \
-        if (auto &&_res = (__VA_ARGS__); !_res) {              \
+        if (auto &&_res = (__VA_ARGS__); !_res) [[unlikely]] { \
             ret ::ilias::detail::makeErr(std::move(_res));     \
         }                                                      \
     } while (false)
@@ -62,7 +62,7 @@
 #define ILIAS_BASIC_TRYX(tmp, ret, ...)                    \
     ({                                                     \
         auto &&tmp = (__VA_ARGS__);                        \
-        if (!tmp) {                                        \
+        if (!tmp) [[unlikely]] {                           \
             ret ::ilias::detail::makeErr(std::move(tmp));  \
         }                                                  \
         std::move(*tmp);                                   \
@@ -166,7 +166,7 @@
  *   }
  * @endcode
  */
-#define ILIAS_TRYX(...) ILIAS_BASIC_TRYX(ILIAS_CONCAT(_tmp_, __LINE__), co_return, __VA_ARGS__)
+#define ILIAS_TRYX(...) ILIAS_BASIC_TRYX(ILIAS_CONCAT(_tmp_, __LINE__), return, __VA_ARGS__)
 
 /**
  * @brief Check an expected/optional result inside a coroutine and discard the success value.
@@ -222,9 +222,9 @@
 
 // Select implementation by compiler
 #if defined(__GNUC__) && !defined(__clang__)
-    #define ILIAS_FOR_AWAIT_IMPL(var, generator) ILIAS_FOR_AWAIT_GCC(var, generator)
+    #define ILIAS_FOR_AWAIT_IMPL(var, generator) ILIAS_FOR_AWAIT_GCC(var, generator) // NOLINT
 #else
-    #define ILIAS_FOR_AWAIT_IMPL(var, generator) ILIAS_FOR_AWAIT_GENERIC(var, generator)
+    #define ILIAS_FOR_AWAIT_IMPL(var, generator) ILIAS_FOR_AWAIT_GENERIC(var, generator) // NOLINT
 #endif // __GNUC__
 
 /**
@@ -275,19 +275,12 @@
 #define ILIAS_TEST_IMPL(prefix, ...)                                  \
     static auto _ilias_test_##prefix() -> ::ilias::Task<void>;        \
     __VA_ARGS__ {                                                     \
-        ILIAS_TRY_EXCEPTION {                                         \
+        try {                                                         \
             _ilias_test_##prefix().wait();                            \
         }                                                             \
-        ILIAS_CATCH (::ilias::BadResultAccess<std::error_code> &e) {  \
+        catch(const ::ilias::BadResultAccess<std::error_code> &e) {   \
             auto errc = e.error();                                    \
-            ::fprintf(                                                \
-                stderr,                                               \
-                "[ilias::Test(%s)] Err %s: (%s)\n",                   \
-                #prefix,                                              \
-                errc.category().name(),                               \
-                errc.message().c_str()                                \
-            );                                                        \
-            FAIL();                                                   \
+            FAIL() << "Err: " << errc.message();                      \
         }                                                             \
     }                                                                 \
     static auto _ilias_test_##prefix() -> ::ilias::Task<void>
@@ -299,23 +292,16 @@
 #define ILIAS_RTEST_IMPL(prefix, ...)                                 \
     static auto _ilias_rtest_##prefix() -> ::ilias::IoTask<void>;     \
     __VA_ARGS__ {                                                     \
-        std::error_code ec {};                                        \
-        ILIAS_TRY_EXCEPTION {                                         \
+        std::error_code ec{};                                         \
+        try {                                                         \
             auto res = _ilias_rtest_##prefix().wait();                \
-            ec = res.error_or(std::error_code {});                    \
+            ec = res.error_or(std::error_code{});                     \
         }                                                             \
-        ILIAS_CATCH (::ilias::BadResultAccess<std::error_code> &e) {  \
+        catch(const ::ilias::BadResultAccess<std::error_code> &e) {   \
             ec = e.error();                                           \
         }                                                             \
         if (ec) {                                                     \
-            std::fprintf(                                             \
-                stderr,                                               \
-                "[ilias::Test(%s)] Err %s: (%s)\n",                   \
-                #prefix,                                              \
-                ec.category().name(),                                 \
-                ec.message().c_str()                                  \
-            );                                                        \
-            FAIL();                                                   \
+            FAIL() << "Err: " << ec.message();                        \
         }                                                             \
     }                                                                 \
     static auto _ilias_rtest_##prefix() -> ::ilias::IoTask<void>
