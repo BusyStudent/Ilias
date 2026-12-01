@@ -86,9 +86,28 @@ public:
             }
             co_return Err(SystemError(err));
         }
-#endif
+#endif // _WIN32
         co_return {}; // No-op
     }
+
+    // Get the file descriptor
+    auto fd() const -> fd_t {
+        auto &h = handle();
+        if (!h) {
+            return FileDescriptor::invalid();
+        }
+        return h->fd();
+    }
+
+    // Check the file descriptor is a tty
+    auto isTty() const -> bool {
+        auto &h = handle();
+        if (!h) {
+            return false;
+        }
+        return fd_utils::type(h->fd()) == IoDescriptor::Tty;
+    }
+
 
     // Operators
     auto operator <=>(const StdioWrapper &) const noexcept = default;
@@ -96,7 +115,7 @@ public:
 
     // Check if the stream is valid
     explicit operator bool() const {
-        return bool(handle());
+        return static_cast<bool>(handle());
     }
 
     static auto make() -> StdioWrapper {
