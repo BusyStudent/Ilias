@@ -216,7 +216,7 @@ private:
             if (mException) {
                 break;
             }
-            mValue = makeOption([&]() { return handle.value(); });
+            mValue = makeOption([&]() -> decltype(auto) { return handle.value(); });
             break;
         }
         while (false);

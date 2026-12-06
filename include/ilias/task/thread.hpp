@@ -111,7 +111,7 @@ public:
         return std::move(mValue);
     }
 protected:
-    Option<T>           mValue; // the return value of the task
+    Option<T> mValue; // the return value of the task
 };
 
 template <typename Fn, typename ...Args> requires (std::invocable<Fn, Args...>)

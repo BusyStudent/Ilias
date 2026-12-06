@@ -13,6 +13,7 @@
 #include <ilias/runtime/executor.hpp>
 #include <ilias/runtime/token.hpp>
 #include <ilias/runtime/coro.hpp>
+#include <ilias/detail/option.hpp> // Option<T>
 #include <ilias/macros.hpp> // ILIAS_FOR_AWAIT
 #include <ilias/log.hpp>
 #include <coroutine>
@@ -27,22 +28,57 @@ using runtime::CoroHandle;
 using runtime::CoroPromise;
 using runtime::CoroContext;
 using runtime::CaptureSource;
+using runtime::SwitchCoroutine;
 
-// Promsie
-template <typename T> requires (!std::is_void_v<T>)
-class GeneratorPromise : public CoroPromise {
+// Value
+template <typename T>
+class GeneratorPromiseBase : public CoroPromise {
 public:
-    using handle_type = std::coroutine_handle<GeneratorPromise<T> >;
-
-    GeneratorPromise() = default;
-
     // Std coroutines
     auto return_void() const noexcept {}
 
-    auto yield_value(T value) -> runtime::SwitchCoroutine {
+    auto yield_value(T value) -> SwitchCoroutine {
         mValue.emplace(std::move(value));
         return { std::exchange(this->mPrevAwaiting, std::noop_coroutine()) }; // Return the coroutine by co_await us
     }
+
+    auto value() -> Option<T> & {
+        return mValue;
+    }
+private:
+    Option<T> mValue;
+};
+
+// For handle reference
+template <typename T>
+class GeneratorPromiseBase<T &> : public CoroPromise {
+public:
+    auto return_void() const noexcept {}
+
+    // std::string str{"42"};
+    // co_yield str;
+    auto yield_value(T &value) noexcept -> SwitchCoroutine {
+        mValue.emplace(value);
+        return { std::exchange(this->mPrevAwaiting, std::noop_coroutine()) }; // Return the coroutine by co_await us
+    }
+
+    // co_yield std::string{"42"};
+    auto yield_value(T &&value) noexcept -> SwitchCoroutine {
+        return yield_value(static_cast<T &>(value)); // NOLINT(readability-redundant-casting)
+    }
+
+    auto value() -> Option<T &> & {
+        return mValue;
+    }
+private:
+    Option<T &> mValue;
+};
+
+// Promsie
+template <typename T>
+class GeneratorPromise final : public GeneratorPromiseBase<T> {
+public:
+    using handle_type = std::coroutine_handle<GeneratorPromise<T> >;
 
     auto get_return_object(CaptureSource where = {}) noexcept -> Generator<T> {
         this->mCreation = where;
@@ -52,15 +88,11 @@ public:
     auto handle() noexcept -> handle_type {
         return handle_type::from_promise(*this);
     }
-private:
-    std::optional<T> mValue;
-template <typename U>
-friend class GeneratorHandle;
 };
 
-// Handle...
+// Handle
 template <typename T>
-class GeneratorHandle : public CoroHandle {
+class GeneratorHandle final : public CoroHandle {
 public:
     using handle_type = std::coroutine_handle<GeneratorPromise<T> >;
     using promise_type = GeneratorPromise<T>;
@@ -68,8 +100,8 @@ public:
     GeneratorHandle(handle_type handle) : CoroHandle(handle) {}
     GeneratorHandle() = default;
 
-    auto value() const noexcept -> std::optional<T> & {
-        return promise<promise_type>().mValue;
+    auto value() const noexcept -> Option<T> & {
+        return promise<promise_type>().value();
     }
 };
 
@@ -109,14 +141,16 @@ template <typename T>
 class GeneratorIterator {
 public:
     GeneratorIterator() = default;
-    GeneratorIterator(GeneratorHandle<T> gen) : mGen(gen) { }
+    GeneratorIterator(GeneratorHandle<T> gen) : mGen(gen) {}
 
-    auto operator *() const -> T & {
+    auto operator *() const -> std::remove_reference_t<T> & { // In order to remove the reference_wrapper if T is reference
+        ILIAS_ASSERT(mGen.value(), "The generator doesn't yield a value");
         return *mGen.value();
     }
 
-    auto operator ->() const -> T * {
-        return &*mGen.value();
+    auto operator ->() const -> std::remove_reference_t<T> * {
+        auto &ref = operator *();
+        return std::addressof(ref);
     }
 
     // Check end?
@@ -137,7 +171,7 @@ public:
      */
     [[nodiscard]]
     auto operator ++() -> GeneratorAwaiter<T> {
-        return mGen;
+        return {mGen};
     }
 private:
     GeneratorHandle<T> mGen;
@@ -174,7 +208,7 @@ ILIAS_EXPORT_BEGIN
 /**
  * @brief The Generator class, used to produce value by yield
  * 
- * @tparam T The type of the value to be yielded (can't be void and reference)
+ * @tparam T The type of the value to be yielded (can't be void)
  */
 template <typename T>
 class Generator {
@@ -185,7 +219,6 @@ public:
     using value_type = T;
 
     static_assert(!std::is_void_v<T>, "Generator can't be used with void type");
-    static_assert(!std::is_reference_v<T>, "Generator can't be used with reference type"); // TODO: Support reference?
 
     Generator() = default;
     Generator(std::nullptr_t) noexcept {}
@@ -216,7 +249,7 @@ public:
      * @tparam Container 
      * @return Task<Container> 
      */
-    template <typename Container = std::vector<T> >
+    template <typename Container = std::vector<T> > requires(!std::is_reference_v<T>)
     auto collect() -> Task<Container> {
         Container ret;
         ILIAS_FOR_AWAIT(T &var, *this) {
@@ -260,3 +293,11 @@ friend class task::GeneratorPromise<T>;
 ILIAS_EXPORT_END
 
 ILIAS_NS_END
+
+// Interop with std
+template <typename T>
+struct std::hash<ilias::task::GeneratorHandle<T> > {
+    auto operator ()(const ilias::task::GeneratorHandle<T> &gen) const noexcept -> std::size_t {
+        return std::hash<ilias::runtime::CoroHandle>{}(gen);
+    }
+};

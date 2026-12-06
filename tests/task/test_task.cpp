@@ -7,6 +7,7 @@
 #include <ilias/result.hpp>
 #include <gtest/gtest.h>
 #include "subscriber.hpp"
+#include <atomic>
 
 using namespace ilias;
 using namespace std::literals;
@@ -45,11 +46,18 @@ auto testErr() -> Task<Result<void, int> > {
     co_return {};
 }
 
+auto testReference(int &ref) -> Task<int &> {
+    co_return ref;
+}
+
 auto testTask() -> Task<void> {
     EXPECT_EQ(co_await returnInput(42), 42);
     EXPECT_EQ(co_await testOk(), 42);
     EXPECT_EQ(co_await testErr(), Err(114514));
     EXPECT_EQ(co_await just(0), 0);
+
+    int ref = 42;
+    EXPECT_EQ(&co_await testReference(ref), &ref);
 
     // Test the debug set name
 #if ILIAS_CORO_TRACE
@@ -137,13 +145,21 @@ ILIAS_TEST(Task, FireAndForget) {
     co_await this_coro::yield();
 }
 
-auto range(int start, int end) -> Generator<int> {
-    for (int i = start; i < end; ++i) {
-        co_yield i;
-    }
-}
 
 ILIAS_TEST(Task, Generator) {
+    auto range = [](int start, int end) -> Generator<int> {
+        for (int i = start; i < end; ++i) {
+            co_yield i;
+        }
+    };
+
+    // Test reference
+    auto rangeReference = [](int start, int end) -> Generator<const std::atomic<int> &> {
+        for (int i = start; i < end; ++i) {
+            co_yield std::atomic<int>{i};
+        }
+    };
+    
     ILIAS_FOR_AWAIT(int i, range(0, 10)) {
         EXPECT_TRUE(i >= 0 && i < 10);
     }
@@ -156,10 +172,17 @@ ILIAS_TEST(Task, Generator) {
     }
 
     {
-        auto gen = Generator<int> {};
+        Generator<int> gen{};
         gen = range(0, 10);
         ILIAS_FOR_AWAIT(int i, gen) {
             EXPECT_TRUE(i >= 0 && i < 10);
+        }
+    }
+
+    // Check reference
+    {
+        ILIAS_FOR_AWAIT(auto &ref, rangeReference(0, 10)) {
+            EXPECT_TRUE(ref >= 0 && ref < 10);
         }
     }
 }

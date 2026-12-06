@@ -98,7 +98,7 @@ public:
 private:
     static auto onInvoke(FiberEntry *_self) -> void * {
         auto self = static_cast<FiberCallable *>(_self);
-        self->mValue = makeOption([&]() {
+        self->mValue = makeOption([&]() -> decltype(auto) {
             return std::apply(self->mFn, self->mArgs);
         });
         return &self->mValue;
@@ -209,7 +209,7 @@ public:
  * @return AwaitableResult<T>
  */
 ILIAS_EXPORT
-constexpr inline Await await {};
+constexpr inline Await await{}; // NOLINT(readability-identifier-naming)
 
 } // namespace this_fiber
 
@@ -247,7 +247,7 @@ public:
      * @return T 
      */
     auto wait(runtime::CaptureSource where = {}) -> T {
-        auto executor = runtime::Executor::currentThread();
+        auto *executor = runtime::Executor::currentThread();
         ILIAS_ASSERT(mHandle, "Can't wait for an invalid fiber");
         ILIAS_ASSERT(executor, "Can't wait for a fiber without an executor");
 
@@ -278,7 +278,7 @@ public:
 
     // Check the fiber is valid
     explicit operator bool() const noexcept {
-        return bool(mHandle);
+        return static_cast<bool>(mHandle);
     }
 private:
     fiber::FiberHandle mHandle;

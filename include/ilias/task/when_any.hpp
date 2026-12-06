@@ -118,7 +118,7 @@ private:
     auto makeResult() -> std::tuple_element_t<I, Tuple> {
         using Raw = std::tuple_element_t<I, RawTuple>;
         if (mGot == &mTasks[I]) {
-            return makeOption([&]() { // We replace void to std::monostate in Tuple, but in here, we should use TaskHandle<void>, not std::monostate
+            return makeOption([&]() -> decltype(auto) { // We replace void to std::monostate in Tuple, but in here, we should use TaskHandle<void>, not std::monostate
                 auto handle = TaskHandle<Raw>::cast(mTasks[I].task());
                 return handle.value();
             });
@@ -138,7 +138,7 @@ class WhenAnySequenceAwaiter final : public WhenAnyAwaiterBase {
 public:
     using WhenAnyAwaiterBase::WhenAnyAwaiterBase; // Inherit the constructor
 
-    auto await_resume() {
+    auto await_resume() -> T {
         ILIAS_ASSERT(mGot, "No value produced, but await_resume called?, ??? INTERNAL BUG");
         return TaskHandle<T>::cast(mGot->task()).value();
     }
@@ -147,13 +147,13 @@ public:
 ILIAS_EXPORT
 template <typename ...Ts>
 inline auto operator co_await(WhenAnyTuple<Ts...> &&tuple) noexcept {
-    return WhenAnyAwaiter<Ts...> {tuple.mTasks, *tuple.mContext, tuple.mSource};
+    return WhenAnyAwaiter<Ts...>{tuple.mTasks, *tuple.mContext, tuple.mSource};
 }
 
 ILIAS_EXPORT
 template <typename T>
 inline auto operator co_await(WhenAnySequence<T> &&seq) noexcept {
-    return WhenAnySequenceAwaiter<T> {seq.mTasks, *seq.mContext, seq.mSource};
+    return WhenAnySequenceAwaiter<T>{seq.mTasks, *seq.mContext, seq.mSource};
 }
 
 } // namespace task
@@ -174,7 +174,7 @@ template <Awaitable ...Ts> requires(sizeof...(Ts) > 0)
 [[nodiscard]]
 inline auto whenAny([[ILIAS_CORO_ELIDABLE_ARGUMENT]] Ts && ...args) {
     return task::WhenAnyTuple<AwaitableResult<Ts>... > { // Construct the task for the given awaitable
-        .mTasks = { task::TaskContext {toTask(std::forward<Ts>(args))._leak()}... },
+        .mTasks = { task::TaskContext{toTask(std::forward<Ts>(args))._leak()}... },
         .mContext = nullptr // The context will be set in await_transform
     };
 }

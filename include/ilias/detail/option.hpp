@@ -11,6 +11,7 @@
 
 #pragma once
 #include <ilias/defines.hpp>
+#include <functional> // std::reference_wrapper
 #include <concepts> // std::invocable
 #include <optional> // std::optional
 #include <variant> // std::monostate
@@ -19,26 +20,37 @@ ILIAS_NS_BEGIN
 
 namespace detail {
     template <typename T>
-    struct ReplaceVoid {
-        using type = T;  
+    struct OptionImpl {
+        using type = T;
+    };
+
+    // std::optional<T &> require C++26...
+    template <typename T>
+    struct OptionImpl<T &> {
+        using type = std::reference_wrapper<T>;
     };
 
     template <>
-    struct ReplaceVoid<void> {
+    struct OptionImpl<void> {
         using type = std::monostate;
     };
 } // namespace detail
 
-// For replace the fucking void to std::monostate :(
+// For replace the fucking void to std::monostate :( and the reference...
 template <typename T>
-using Option = std::optional<typename detail::ReplaceVoid<T>::type>;
+using Option = std::optional<typename detail::OptionImpl<T>::type>;
 
 // Create an option with 'value'
 template <std::invocable Fn>
-auto makeOption(Fn &&fn) -> Option<std::invoke_result_t<Fn> > {
-    if  constexpr (std::is_void_v<std::invoke_result_t<Fn> >) {
+inline auto makeOption(Fn &&fn) -> Option<std::invoke_result_t<Fn> > {
+    using T = std::invoke_result_t<Fn>;
+
+    if  constexpr (std::is_void_v<T>) {
         fn();
         return std::monostate{};
+    }
+    else if constexpr (std::is_reference_v<T>) {
+        return std::reference_wrapper<std::remove_reference_t<T> >{fn()};
     }
     else {
         return fn();
@@ -47,14 +59,20 @@ auto makeOption(Fn &&fn) -> Option<std::invoke_result_t<Fn> > {
 
 // Unwrap an Option<T> 's value, if void, return the void
 template <typename T>
-auto unwrapOption(std::optional<T> &&opt) {
-    ILIAS_ASSERT(opt.has_value());
-    if constexpr (std::is_same_v<T, std::monostate>) {
-        return;
-    }
-    else {
-        return std::move(*opt);
-    }
+inline auto unwrapOption(std::optional<T> opt) -> T {
+    ILIAS_ASSUME(opt.has_value(), "The option should has value");
+    return std::move(*opt);
 }
+
+template <typename T>
+inline auto unwrapOption(std::optional<std::reference_wrapper<T> > opt) -> T & {
+    ILIAS_ASSUME(opt.has_value(), "The option should has value");
+    return opt->get();
+}
+
+inline auto unwrapOption(std::optional<std::monostate> opt) -> void {
+    ILIAS_ASSUME(opt.has_value(), "The option should has value");
+}
+
 
 ILIAS_NS_END

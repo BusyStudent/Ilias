@@ -146,7 +146,7 @@ protected:
                 if (self.mException) {
                     return;
                 }
-                self.mValue = makeOption([&]() { return handle.value(); });
+                self.mValue = makeOption([&]() -> decltype(auto) { return handle.value(); });
                 return;
             }
         }

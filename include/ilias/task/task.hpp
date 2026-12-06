@@ -22,6 +22,7 @@
 #include <coroutine>
 #include <variant> // std::variant
 #include <chrono> // std::chrono::duration
+#include <memory> // std::addressof
 
 // HALO attribute for clang
 #if __has_cpp_attribute(clang::coro_await_elidable)
@@ -74,13 +75,33 @@ public:
         mValue.emplace(std::forward<U>(value));
     }
 
-    auto value() {
+    auto value() -> T {
         this->rethrowIfAny();
         ILIAS_ASSERT(mValue, "The task completed without a value or exception, did you missing a co_return?");
         return std::move(*mValue);
     }
 private:
     std::optional<T> mValue;
+};
+
+// Reference version
+template <typename T>
+class TaskPromiseBase<T &> : public CoroPromise {
+public:
+    auto return_value(T &value) noexcept {
+        mValue = std::addressof(value);
+    }
+
+    // Disable co_return T{};
+    auto return_value(T &&) = delete;
+
+    auto value() -> T & {
+        this->rethrowIfAny();
+        ILIAS_ASSERT(mValue, "The task completed without a value or exception, did you missing a co_return?");
+        return *mValue;
+    }
+private:
+    T *mValue = nullptr;
 };
 
 // Void version
@@ -315,7 +336,7 @@ public:
     }
     auto operator()() noexcept {
         ILIAS_TRY_EXCEPTION {
-            mValue = makeOption([&]() { return mFn(); });
+            mValue = makeOption([&]() -> decltype(auto) { return mFn(); });
         }
         ILIAS_CATCH (...) {
             mException = ExceptionPtr::currentException();
@@ -362,13 +383,13 @@ class BlockingWait {
 public:
     // Impl blockingWait(xxx())
     template <Awaitable T>
-    auto operator()(T awaitable) const {
+    auto operator()(T awaitable) const -> decltype(auto) {
         return ToTask::impl(std::move(awaitable)).wait();
     }
 
     // Impl xxx() | blockingWait
     template <Awaitable T>
-    friend auto operator |(T awaitable, const BlockingWait &) {
+    friend auto operator |(T awaitable, const BlockingWait &) -> decltype(auto) {
         return ToTask::impl(std::move(awaitable)).wait();
     }
 };
