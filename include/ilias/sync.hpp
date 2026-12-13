@@ -18,6 +18,7 @@
 
 #include <ilias/sync/semaphore.hpp>
 #include <ilias/sync/oneshot.hpp>
+#include <ilias/sync/watch.hpp>
 #include <ilias/sync/latch.hpp>
 #include <ilias/sync/mutex.hpp>
 #include <ilias/sync/event.hpp>

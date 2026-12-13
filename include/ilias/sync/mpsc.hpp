@@ -222,6 +222,8 @@ using ChanReceiver   = std::unique_ptr<Channel<T>, sync::ChanReceiverDeleter>;
 
 } // namespace detail
 
+// MARK: Public API
+
 ILIAS_EXPORT_BEGIN
 
 template <Sendable T>
@@ -229,6 +231,9 @@ class Sender;
 
 template <Sendable T>
 class Receiver;
+
+template <Sendable T>
+class WeakSender;
 
 template <Sendable T>
 struct Pair {
@@ -296,10 +301,8 @@ private:
     Permit(detail::Channel<T> *ptr) : mChan(ptr) {}
 
     detail::ChanPermit<T> mChan;
-template <Sendable U>
-friend class Sender;
-template <Sendable U>
-friend class detail::ReserveAwaiter;
+friend class Sender<T>;
+friend class detail::ReserveAwaiter<T>;
 };
 
 /**
@@ -313,7 +316,6 @@ public:
     Sender(const Sender &) = default;
     Sender(Sender &&) = default;
     Sender() = default;
-    ~Sender() = default;
 
     /**
      * @brief Close the sender
@@ -455,8 +457,7 @@ private:
     detail::ChanSender<T> mChan;
 template <Sendable U>
 friend auto channel(size_t capacity) -> Pair<U>;
-template <Sendable U>
-friend class WeakSender;
+friend class WeakSender<T>;
 };
 
 /**
@@ -467,10 +468,9 @@ friend class WeakSender;
 template <Sendable T>
 class WeakSender final {
 public:
-    WeakSender() = default;
     WeakSender(const WeakSender &) = default;
     WeakSender(WeakSender &&) = default;
-    ~WeakSender() = default;
+    WeakSender() = default;
 
     auto close() noexcept -> void {
         mChan.reset();
@@ -492,10 +492,9 @@ private:
 template <Sendable T>
 class Receiver final {
 public:
-    Receiver() = default;
     Receiver(const Receiver &) = delete;
     Receiver(Receiver &&) = default;
-    ~Receiver() = default;
+    Receiver() = default;
 
     auto close() noexcept -> void {
         mChan.reset();

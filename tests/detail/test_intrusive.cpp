@@ -60,7 +60,8 @@ TEST(Intrusive, Rc) {
         int value = 0;
     };
 
-    auto rc = Rc<Elem>::make();
+    Rc<Elem> rc;
+    rc.reset(new Elem);
     ASSERT_TRUE(rc);
     ASSERT_EQ(rc->value, 0);
     ASSERT_EQ(rc.use_count(), 1);

@@ -5,9 +5,6 @@ target("ilias")
     set_kind("$(kind)")
     set_configdir("../include/ilias/detail/")
     add_configfiles("../include/ilias/detail/config.hpp.in")
-    add_headerfiles("(../include/ilias.hpp)")
-    add_headerfiles("(../include/ilias/**.hpp)")
-    add_headerfiles("(../include/ilias_qt/**.hpp)")
     add_includedirs("../include", {public = true})
     add_defines("_ILIAS_SOURCE")
     
@@ -17,6 +14,11 @@ target("ilias")
     add_files("task/*.cpp")
     add_files("net/*.cpp")
     add_files("*.cpp")
+
+    -- Add export
+    add_headerfiles("(../include/ilias.hpp)")
+    add_headerfiles("(../include/ilias/**.hpp)")
+    add_headerfiles("(../include/ilias_qt/**.hpp)")
 
     -- Ignore specific warning for dllexport
     add_cxxflags("cl::/wd4251")

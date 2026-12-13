@@ -2,6 +2,8 @@
 #pragma once
 
 #include <ilias/defines.hpp>
+#include <version> // feature_test
+#include <cstdint> // std::uint32_t
 #include <atomic> // std::atomic
 #include <mutex> // std::mutex
 
@@ -9,69 +11,59 @@ ILIAS_NS_BEGIN
 
 namespace sync {
 
-#if !defined(ILIAS_SYNC_STD_MUTEX)
-// For optimization the size purposes, the std::mutex is too large.
+// The native size of the platform futex
+#if   defined(_WIN32) && defined(_MSVC_STL_VERSION)
+using FutexWord = std::uint8_t;  // Windows, MSVC STL
+#elif defined(_WIN32) && defined(_LIBCPP_VERSION)
+using FutexWord = std::uint64_t; // Windows, libc++
+#else 
+using FutexWord = std::uint32_t; // Linux, MacOS, ... （4 bytes）
+#endif // _WIN32
+
+// For optimization the size purposes, the std::mutex is too large (almost 40 bytes in linux). 
 class FutexMutex final {
 public:
     constexpr FutexMutex() = default;
     constexpr FutexMutex(const FutexMutex &) = delete;
 
+    // Keep trival dtor in release
 #if !defined(NDEBUG)
-    ~FutexMutex() {
-        ILIAS_ASSERT(mState.load() == Unlocked, "Destroyed locked mutex, this is a bug!");
+    ~FutexMutex() noexcept {
+        ILIAS_ASSERT(std::atomic_ref{mState} == Unlocked, "Destroyed locked mutex, this is a bug!");
     }
-#endif // defined(NDEBUG)
+#endif // NDEBUG
 
     auto lock() noexcept -> void {
+        std::atomic_ref state{mState};
         State expected = Unlocked;
 
         // Fast path, try to acquire the lock
-        if (mState.compare_exchange_weak(expected, Locked, std::memory_order_acquire, std::memory_order_relaxed)) { // If failed, use the relaxed memory order
+        if (state.compare_exchange_strong(expected, Locked, std::memory_order_acquire, std::memory_order_relaxed)) { // If failed, use the relaxed memory order
             return;
         }
 
-        while(true) {
-            if (expected == Locked) { // Lock, try to add waiting mark
-                if (mState.compare_exchange_weak(expected, LockedWithWaiters, std::memory_order_acquire, std::memory_order_relaxed)) {
-                    expected = LockedWithWaiters; // Successfully update the mark
-                }
-            }
-
-            if (expected == LockedWithWaiters) { // Only do wait if we actually updated the mark
-                mState.wait(expected, std::memory_order_relaxed);
-            }
-
-            // Try again
-            expected = Unlocked;
-
-            if (mState.compare_exchange_weak(expected, Locked, std::memory_order_acquire, std::memory_order_relaxed)) {
-                // Got it
-                return;
-            }
+        // Wait until the lock is released
+        while (state.exchange(LockedWithWaiters, std::memory_order_acquire) != Unlocked) {
+            state.wait(LockedWithWaiters, std::memory_order_relaxed);
         }
     }
 
     auto unlock() noexcept -> void {
-        auto prev = mState.exchange(Unlocked, std::memory_order_release);
+        std::atomic_ref state{mState};
+        auto prev = state.exchange(Unlocked, std::memory_order_release);
         ILIAS_ASSERT(prev != Unlocked, "Unlock an unlocked mutex is Prohhibited");
         if (prev == LockedWithWaiters) {
-            // Must use notify_all(). With notify_one(), a woken thread (T2) can acquire the lock,
-            // and then unlock without notifying anyone, leaving other waiting threads (T3) abandoned.
-            mState.notify_all();
+            state.notify_one();
         }
     }
 private:
-    enum State : uint8_t {
+    enum State : FutexWord {
         Unlocked          = 0,
         Locked            = 1,
-        LockedWithWaiters = 2,
+        LockedWithWaiters = 2, // There might has waiters (used in slow path)
     };
-    std::atomic<State> mState {Unlocked};
+    alignas(State) State mState{Unlocked};
 };
-#else
-// Fallback to std::mutex
-using FutexMutex = std::mutex;
-#endif // defined(ILIAS_SYNC_STD_MUTEX)
 
 } // namespace sync
 

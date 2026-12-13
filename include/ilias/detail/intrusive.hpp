@@ -261,17 +261,9 @@ private:
     size_t mCount = 0;
 };
 
-// If user has specified the refcounted object
-template <typename T>
-concept RefCountedLike = requires(T &t) {
-    { t.ref() } -> std::same_as<void>;
-    { t.deref() } -> std::same_as<void>;
-    { t.use_count() } -> std::same_as<size_t>;
-};
-
 // MARK: Rc
-// The smart pointer of the refcounted object
-template <RefCountedLike T>
+// The smart pointer of the refcounted object, The Traits type used to custom how to ref/deref the object
+template <typename T, typename Traits = void>
 class Rc final {
 public:
     Rc() = default;
@@ -284,10 +276,10 @@ public:
     // Clear the Rc, and take the ownhip of the newObject (nullptr is ok)
     auto reset(T *newObject = nullptr) noexcept -> void {
         if (newObject) {
-            newObject->ref();
+            doRef(newObject);
         }
         if (mPtr) {
-            mPtr->deref();
+            doDeref(mPtr);
         }
         mPtr = newObject;
     }
@@ -301,7 +293,7 @@ public:
     // Get the refcount value, as same as STL
     [[nodiscard]]
     auto use_count() const noexcept -> size_t { // NOLINT
-        return mPtr ? mPtr->use_count() : 0;
+        return mPtr ? doCount(mPtr) : 0;
     }
 
     // Swap
@@ -337,15 +329,35 @@ public:
     explicit operator bool() const noexcept {
         return mPtr != nullptr;
     }
-
-    // Create an object by args
-    template <typename ...Args>
-    static auto make(Args &&...args) -> Rc<T> {
-        return Rc<T> {
-            new T (std::forward<Args>(args)...),
-        };
-    }
 private:
+    // Proxy here
+    static auto doRef(T *ptr) noexcept -> void {
+        if constexpr (std::is_same_v<Traits, void>) {
+            return ptr->ref();
+        }
+        else {
+            return Traits::ref(ptr);
+        }
+    }
+
+    static auto doDeref(T *ptr) noexcept -> void {
+        if constexpr (std::is_same_v<Traits, void>) {
+            return ptr->deref();
+        }
+        else {
+            return Traits::deref(ptr);
+        }
+    }
+
+    static auto doCount(T *ptr) noexcept -> size_t {
+        if constexpr (std::is_same_v<Traits, void>) {
+            return ptr->use_count();
+        }
+        else {
+            return Traits::use_count(ptr);
+        }
+    }
+
     T *mPtr = nullptr;
 };
 
@@ -354,16 +366,23 @@ private:
 ILIAS_NS_END
 
 // Interop with std
-template <typename T>
-struct std::pointer_traits<ilias::intrusive::Rc<T> > {
-    using pointer = ilias::intrusive::Rc<T>;
+template <typename T, typename Traits>
+struct std::pointer_traits<ilias::intrusive::Rc<T, Traits> > {
+    using pointer = ilias::intrusive::Rc<T, Traits>;
     using element_type = T;
     using difference_type = ptrdiff_t;
 
     template<typename U>
-    using rebind = ilias::intrusive::Rc<U>;
+    using rebind = ilias::intrusive::Rc<U, Traits>;
 
     static auto to_address(const pointer &p) noexcept { // NOLINT
         return p.get();
+    }
+};
+
+template <typename T, typename Traits>
+struct std::hash<ilias::intrusive::Rc<T, Traits> > {
+    auto operator()(const ilias::intrusive::Rc<T, Traits> &p) const noexcept -> std::size_t {
+        return std::hash<T*>{}(p.get());
     }
 };
