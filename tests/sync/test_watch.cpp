@@ -69,3 +69,22 @@ ILIAS_TEST(Watch, Closed) {
         EXPECT_FALSE(co_await receiver.changed());
     }
 }
+
+#if !defined(ILIAS_NO_FORMAT)
+
+TEST(Watch, Format) { // NOLINT
+    struct Dummy {};
+
+    auto [sender, receiver] = ilias::watch::channel<int>(42);
+
+    EXPECT_EQ(ilias::fmtlib::format("{}", receiver.borrow()), "42");
+
+    // Static check
+    static_assert(ilias::detail::Formattable<int, char>);
+    static_assert(ilias::detail::Formattable<ilias::watch::Ref<int>, char>);
+
+    static_assert(!ilias::detail::Formattable<Dummy, char>);
+    static_assert(!ilias::detail::Formattable<ilias::watch::Ref<Dummy>, char>);
+}
+
+#endif // ILIAS_NO_FORMAT

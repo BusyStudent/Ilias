@@ -25,27 +25,27 @@
     #include <format>
 #else
     #define ILIAS_NO_FORMAT
-#endif
+#endif // ILIAS_USE_FMT
 
 // Formatter macro
-#define ILIAS_FORMATTER(type)                              \
+#define ILIAS_FORMATTER(...)                               \
     template <>                                            \
-    struct ilias::fmtlib::formatter<type> :                \
+    struct ilias::fmtlib::formatter<__VA_ARGS__> :         \
         ::ilias::detail::DefaultFormatter
 
 // Mark a type is formattable, generate the fmtlib bridge and ostream operator<<.
 // Invoke in an exported public region; the macro must not nest export declarations.
-#define ILIAS_FORMATTABLE(type)                              \
-    inline auto _ilias_implToString(const type &t) {         \
-        return ::ilias::detail::toStringImpl(t);             \
-    }                                                                              \
-                                                                                   \
-    template <typename Stream> requires(                                           \
-        requires(Stream &stream) { stream << std::string_view{}; }                 \
-    )                                                                              \
-    inline auto operator <<(Stream &stream, const type &t) -> decltype(auto) {     \
-        auto str = _ilias_implToString(t);                                         \
-        return stream << std::string_view{str};                                    \
+#define ILIAS_FORMATTABLE(...)                                                        \
+    inline auto _ilias_implToString(const __VA_ARGS__ &t) {                           \
+        return ::ilias::detail::toStringImpl(t);                                      \
+    }                                                                                 \
+                                                                                      \
+    template <typename Stream> requires(                                              \
+        requires(Stream &stream) { stream << std::string_view{}; }                    \
+    )                                                                                 \
+    inline auto operator <<(Stream &stream, const __VA_ARGS__ &t) -> decltype(auto) { \
+        auto str = _ilias_implToString(t);                                            \
+        return stream << std::string_view{str};                                       \
     }
 
 // Impl the formatter for IntoString concept
@@ -79,6 +79,15 @@ struct DefaultFormatter {
         return fmtlib::format(fmt, std::forward<Args>(args)...);
     }
 };
+
+#if __cpp_lib_format_ranges >= 202207L // P2286
+template <typename T, typename Char>
+concept Formattable = std::formattable<T, Char>;
+#else
+// Fallback implementation for fmtlib::formattable
+template <typename T, typename Char>
+concept Formattable = std::is_default_constructible_v<fmtlib::formatter<T, Char> >;
+#endif // __cpp_lib_format_ranges >= 202207L
 
 } // namespace detail
 

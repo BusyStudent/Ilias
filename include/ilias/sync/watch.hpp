@@ -103,10 +103,10 @@ private:
 };
 
 template <Sendable T>
-using ChanSender = std::shared_ptr<Channel<T> >;
+using ChanSender = sync::MultiSender<Channel<T> >;
 
 template <Sendable T>
-using ChanReceiver = std::shared_ptr<Channel<T> >;
+using ChanReceiver = sync::MultiReceiver<Channel<T> >;
 
 } // namespace detail
 
@@ -380,14 +380,10 @@ inline auto channel(Args &&...args) -> Pair<T> {
     auto ptr = new detail::Channel<T>{std::forward<Args>(args)...};
     return {
         .sender = Sender<T> {
-            detail::ChanSender<T> {
-                ptr, sync::ChanSenderDeleter{}
-            }
+            detail::ChanSender<T>{ptr}
         },
         .receiver = Receiver<T> {
-            detail::ChanReceiver<T> {
-                ptr, sync::ChanReceiverDeleter{}                
-            }
+            detail::ChanReceiver<T>{ptr}
         }
     };
 }
@@ -398,4 +394,19 @@ ILIAS_EXPORT_END
 
 ILIAS_NS_END
 
-// TODO: Formatter
+// Formatter for Ref<T>
+#if !defined(ILIAS_NO_FORMAT)
+// Ref<Formattable T>
+template <ilias::detail::Formattable<char> T>
+struct ilias::fmtlib::formatter<ilias::watch::Ref<T> > {
+    constexpr auto parse(auto &ctxt) {
+        return mInner.parse(ctxt);
+    }
+
+    auto format(const ilias::watch::Ref<T> &ref, auto &ctxt) const {
+        return mInner.format(*ref, ctxt);
+    }
+
+    ilias::fmtlib::formatter<T> mInner;
+};
+#endif // ILIAS_NO_FORMAT

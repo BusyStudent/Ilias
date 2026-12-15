@@ -212,16 +212,16 @@ private:
 // Sender side and receiver side own independent shared_ptr control blocks on the same Channel*.
 // Last side destruction runs its custom deleter then Channel::onDeref.
 template <Sendable T>
-using ChanSender     = std::shared_ptr<Channel<T> >;
+using ChanSender     = sync::MultiSender<Channel<T> >;
 
 template <Sendable T>
-using ChanWeakSender = std::weak_ptr<Channel<T> >;
+using ChanWeakSender = sync::WeakSender<Channel<T> >;
 
 template <Sendable T>
-using ChanReceiver   = std::shared_ptr<Channel<T> >;
+using ChanReceiver   = sync::MultiReceiver<Channel<T> >;
 
 template <Sendable T>
-using ChanWeakReceiver = std::weak_ptr<Channel<T> >;
+using ChanWeakReceiver = sync::WeakReceiver<Channel<T> >;
 
 template <Sendable T>
 using ChanPermit     = std::unique_ptr<Channel<T>, ChanPermitDeleter>;
@@ -460,7 +460,7 @@ public:
 
     // Check the sender is valid
     explicit operator bool() const noexcept {
-        return bool(mChan);
+        return static_cast<bool>(mChan);
     }
 private:
     explicit Sender(detail::ChanSender<T> chan) : mChan(std::move(chan)) {}
@@ -478,10 +478,10 @@ friend class WeakSender<T>;
 template <Sendable T>
 class WeakSender final {
 public:
-    WeakSender() = default;
+    WeakSender(const Sender<T> &sender) : mChan(sender.mChan) {}
     WeakSender(const WeakSender &) = default;
     WeakSender(WeakSender &&) = default;
-    ~WeakSender() = default;
+    WeakSender() = default;
 
     auto close() noexcept -> void {
         mChan.reset();
@@ -490,6 +490,15 @@ public:
     // Try upgrade the weak to strong
     auto lock() -> Sender<T> {
         return Sender<T>{mChan.lock()};
+    }
+
+    // Operator 
+    auto operator <=>(const WeakSender &other) const noexcept = default;
+    auto operator =(const WeakSender &other) -> WeakSender & = default;
+    auto operator =(WeakSender &&other) -> WeakSender & = default;
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(mChan);
     }
 private:
     detail::ChanWeakSender<T> mChan;
@@ -605,7 +614,7 @@ public:
 
     // Check the receiver is valid
     explicit operator bool() const noexcept {
-        return bool(mChan);   
+        return static_cast<bool>(mChan);   
     }
 private:
     explicit Receiver(detail::ChanReceiver<T> chan) : mChan(std::move(chan)) {}
@@ -624,10 +633,10 @@ friend class WeakReceiver<T>;
 template <Sendable T>
 class WeakReceiver final {
 public:
-    WeakReceiver() = default;
+    WeakReceiver(const Receiver<T> &receiver) : mChan(receiver.mChan) {}
     WeakReceiver(const WeakReceiver &) = default;
     WeakReceiver(WeakReceiver &&) = default;
-    ~WeakReceiver() = default;
+    WeakReceiver() = default;
 
     auto close() noexcept -> void {
         mChan.reset();
@@ -636,6 +645,15 @@ public:
     // Try upgrade the weak to strong
     auto lock() -> Receiver<T> {
         return Receiver<T>{mChan.lock()};
+    }
+
+    // Operator
+    auto operator <=>(const WeakReceiver &other) const noexcept = default;
+    auto operator =(const WeakReceiver &other) -> WeakReceiver & = default;
+    auto operator =(WeakReceiver &&other) -> WeakReceiver & = default;
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(mChan);
     }
 private:
     detail::ChanWeakReceiver<T> mChan;
@@ -654,14 +672,10 @@ inline auto channel(size_t capacity = std::numeric_limits<size_t>::max()) -> Pai
     auto ptr = new detail::Channel<T>{capacity};
     return {
         .sender = Sender<T> {
-            detail::ChanSender<T> {
-                ptr, sync::ChanSenderDeleter{}
-            }
+            detail::ChanSender<T>{ptr}
         },
         .receiver = Receiver<T> {
-            detail::ChanReceiver<T> {
-                ptr, sync::ChanReceiverDeleter{}
-            }
+            detail::ChanReceiver<T>{ptr}
         }
     };
 }

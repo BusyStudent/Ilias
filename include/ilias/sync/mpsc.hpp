@@ -209,16 +209,16 @@ private:
 };
 
 template <Sendable T>
-using ChanSender     = std::shared_ptr<Channel<T> >;
+using ChanSender     = sync::MultiSender<Channel<T> >;
 
 template <Sendable T>
-using ChanWeakSender = std::weak_ptr<Channel<T> >;
+using ChanWeakSender = sync::WeakSender<Channel<T> >;
 
 template <Sendable T>
 using ChanPermit     = std::unique_ptr<Channel<T>, ChanPermitDeleter>;
 
 template <Sendable T>
-using ChanReceiver   = std::unique_ptr<Channel<T>, sync::ChanReceiverDeleter>;
+using ChanReceiver   = sync::SingleReceiver<Channel<T> >;
 
 } // namespace detail
 
@@ -468,6 +468,7 @@ friend class WeakSender<T>;
 template <Sendable T>
 class WeakSender final {
 public:
+    WeakSender(const Sender<T> &sender) : mChan(sender.mChan) {}
     WeakSender(const WeakSender &) = default;
     WeakSender(WeakSender &&) = default;
     WeakSender() = default;
@@ -479,6 +480,15 @@ public:
     // Try upgrade the weak to strong
     auto lock() -> Sender<T> {
         return Sender<T>{mChan.lock()};
+    }
+
+    // Operator
+    auto operator <=>(const WeakSender &other) const noexcept = default;
+    auto operator =(const WeakSender<T> &sender) -> WeakSender & = default;
+    auto operator =(WeakSender<T> &&sender) -> WeakSender & = default;
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(mChan);
     }
 private:
     detail::ChanWeakSender<T> mChan;
@@ -577,7 +587,7 @@ public:
         return bool(mChan);   
     }
 private:
-    explicit Receiver(detail::Channel<T> *chan) : mChan(chan) {}
+    explicit Receiver(detail::ChanReceiver<T> chan) : mChan(std::move(chan)) {}
 
     detail::ChanReceiver<T> mChan;
 template <Sendable U>
@@ -597,11 +607,11 @@ inline auto channel(size_t capacity = std::numeric_limits<size_t>::max()) -> Pai
     auto ptr = new detail::Channel<T>{capacity};
     return {
         .sender = Sender<T> {
-            detail::ChanSender<T> {
-                ptr, sync::ChanSenderDeleter{}
-            }
+            detail::ChanSender<T>{ptr}
         },
-        .receiver = Receiver<T>{ptr}
+        .receiver = Receiver<T> {
+            detail::ChanReceiver<T>{ptr}
+        }
     };
 }
 

@@ -99,7 +99,7 @@ private:
     ListNodeBase *mNext = this;
 };
 
-// The List Sentinel
+/// The List Sentinel
 class ListBase : public ListNodeBase {
 public:
     ListBase() = default;
@@ -121,8 +121,8 @@ public:
 
     // Get the size of the list, O(n), only for debug
     [[nodiscard]]
-    auto size() const -> size_t {
-        size_t n = 0;
+    auto size() const -> std::size_t {
+        std::size_t n = 0;
         for (const auto *cur = next(); cur != this; cur = cur->next()) {
             n += 1;
         }
@@ -147,7 +147,7 @@ friend class List;
 };
 
 // MARK: List
-// The instrusive list, it doesn't take the ownship of the nodes
+/// The instrusive list, it doesn't take the ownship of the nodes
 template <typename T>
 class List final : protected ListBase {
 public:
@@ -230,7 +230,7 @@ public:
 };
 
 // MARK: RefCounted
-// The refcounted object, note that it's not thread safe
+/// The refcounted object, note that it's not thread safe
 template <typename T>
 class RefCounted {
 public:
@@ -249,7 +249,14 @@ public:
         }
     }
 
-    // Get the refcount, as same as STL
+    // Get the refcount
+    [[nodiscard]]
+    auto useCount() const noexcept {
+        return mCount;
+    }
+
+    
+    // Get the refcount, STL compatible
     [[nodiscard]]
     auto use_count() const noexcept { // NOLINT
         return mCount;
@@ -258,20 +265,20 @@ protected:
     RefCounted() = default; // Disallow instantiated directly
     ~RefCounted() = default; // Disallow to delete it by base class
 private:
-    size_t mCount = 0;
+    std::size_t mCount = 0;
 };
 
 // MARK: Rc
-// The smart pointer of the refcounted object, The Traits type used to custom how to ref/deref the object
+/// The smart pointer of the refcounted object, The Traits type used to custom how to ref/deref the object
 template <typename T, typename Traits = void>
 class Rc final {
 public:
-    Rc() = default;
-    Rc(std::nullptr_t) noexcept {}
     Rc(const Rc &other) noexcept : Rc(other.mPtr) {}
-    Rc(Rc &&other) noexcept : mPtr(other.mPtr) { other.mPtr = nullptr; }
+    Rc(Rc &&other) noexcept : mPtr(std::exchange(other.mPtr, nullptr)) {}
+    Rc(std::nullptr_t) noexcept {}
     Rc(T *obj) noexcept { reset(obj); }
-    ~Rc() { reset(); }
+    Rc() noexcept = default;
+    ~Rc() noexcept { reset(); }
 
     // Clear the Rc, and take the ownhip of the newObject (nullptr is ok)
     auto reset(T *newObject = nullptr) noexcept -> void {
@@ -290,10 +297,16 @@ public:
         return mPtr;
     }
 
-    // Get the refcount value, as same as STL
+    // Get the refcount value
     [[nodiscard]]
-    auto use_count() const noexcept -> size_t { // NOLINT
+    auto useCount() const noexcept -> std::size_t {
         return mPtr ? doCount(mPtr) : 0;
+    }
+
+    // Get the refcount value, STL compatible
+    [[nodiscard]]
+    auto use_count() const noexcept -> std::size_t { // NOLINT(readability-identifier-naming)
+        return useCount();
     }
 
     // Swap
@@ -318,6 +331,7 @@ public:
         return *this;
     }
 
+    // Access
     auto operator ->() const noexcept -> T * {
         return mPtr;
     }
@@ -349,12 +363,12 @@ private:
         }
     }
 
-    static auto doCount(T *ptr) noexcept -> size_t {
+    static auto doCount(T *ptr) noexcept -> std::size_t {
         if constexpr (std::is_same_v<Traits, void>) {
-            return ptr->use_count();
+            return ptr->useCount();
         }
         else {
-            return Traits::use_count(ptr);
+            return Traits::useCount(ptr);
         }
     }
 

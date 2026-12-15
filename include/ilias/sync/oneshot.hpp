@@ -79,10 +79,10 @@ public:
 };
 
 template <typename T>
-using ChanSender = std::unique_ptr<Channel<T>, sync::ChanSenderDeleter>;
+using ChanSender = sync::SingleSender<Channel<T> >;
 
 template <typename T>
-using ChanReceiver = std::unique_ptr<Channel<T>, sync::ChanReceiverDeleter>;
+using ChanReceiver = sync::SingleReceiver<Channel<T> >;
 
 /**
  * @brief Do the recv operation
