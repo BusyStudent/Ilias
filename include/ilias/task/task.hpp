@@ -24,26 +24,6 @@
 #include <chrono> // std::chrono::duration
 #include <memory> // std::addressof
 
-// HALO attribute for clang
-#if __has_cpp_attribute(clang::coro_await_elidable)
-    #define ILIAS_CORO_AWAIT_ELIDABLE clang::coro_await_elidable
-#else
-    #define ILIAS_CORO_AWAIT_ELIDABLE
-#endif // __has_cpp_attribute(clang::coro_await_elidable)
-
-#if __has_cpp_attribute(clang::coro_await_elidable_argument)
-    #define ILIAS_CORO_ELIDABLE_ARGUMENT clang::coro_await_elidable_argument
-#else
-    #define ILIAS_CORO_ELIDABLE_ARGUMENT
-#endif // __has_cpp_attribute(clang::coro_await_elidable_argument)
-
-// Lifetime attribute for clang
-#if __has_cpp_attribute(clang::coro_return_type)
-    #define ILIAS_CORO_RETURN_TYPE clang::coro_return_type
-#else
-    #define ILIAS_CORO_RETURN_TYPE
-#endif // __has_cpp_attribute(clang::coro_return_type)
-
 ILIAS_NS_BEGIN
 
 namespace task {
@@ -327,12 +307,7 @@ public:
     }
     auto await_resume() -> T {
         mException.rethrowIfAny();
-        if constexpr (std::is_same_v<T, void>) {
-            return;
-        }
-        else {
-            return std::move(*mValue);
-        }
+        return unwrapOption(std::move(mValue));
     }
     auto operator()() noexcept {
         ILIAS_TRY_EXCEPTION {

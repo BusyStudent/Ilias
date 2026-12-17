@@ -21,7 +21,7 @@ public:
     WaiterBase(WaitQueue &queue) : mQueue(queue) {}
     WaiterBase(WaiterBase &&) = default;
     ~WaiterBase() {
-        ILIAS_ASSERT(!isLinked(), "WaiterBase is destroyed while still in queue, why?, INTERNAL BUG!!");
+        ILIAS_ASSUME(!isLinked(), "WaiterBase is destroyed while still in queue, why?, INTERNAL BUG!!");
     }
 private:
     auto onWakeupRaw() -> bool; // The Lock was held while calling this function
@@ -65,15 +65,21 @@ private:
      * predicate can have side effects (like try locking a mutex) that must be
      * atomic with the decision to wake up.
     */
-    auto onStopRequested() -> void;
+    auto onStopRequested() noexcept -> void;
 
-    runtime::StopRegistration mReg;
+    struct Proxy {
+        auto operator ()() const noexcept {
+            return self.onStopRequested();
+        }
+        AwaiterBase &self;
+    };
+    runtime::StopCallbackEx<Proxy> mReg;
 };
 
 // The wait queue used to manage, FIFO, can't destroy until all waiters are notified
 class ILIAS_API WaitQueue {
 public:
-    WaitQueue() noexcept;
+    WaitQueue() = default;
     WaitQueue(const WaitQueue &) = delete;
     ~WaitQueue();
 
@@ -116,7 +122,7 @@ public:
     }
 
     // Default, we check the predicate in the suspend method
-    auto await_ready() -> bool {
+    auto await_ready() const noexcept -> bool {
         return false;
     }
 private:

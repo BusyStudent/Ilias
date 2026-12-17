@@ -14,6 +14,7 @@
 // Get the std
 #include <version>
 #include <concepts>
+#include <string_view> // std::string_view
 
 // Format check
 #if   defined(ILIAS_USE_FMT)

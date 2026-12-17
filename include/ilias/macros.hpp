@@ -18,6 +18,7 @@
 #pragma once
 
 #include <ilias/detail/config.hpp>
+#include <ilias/detail/compiler.hpp>
 
 // Utils used by public macros
 #define ILIAS_CONCAT_(a, b) a##b

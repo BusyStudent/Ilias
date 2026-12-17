@@ -13,14 +13,12 @@
 ILIAS_NS_BEGIN
 
 // Forward declarations
-ILIAS_EXPORT
+ILIAS_EXPORT_BEGIN
 enum class TlsRole;
-ILIAS_EXPORT
 enum class TlsBackend;
-ILIAS_EXPORT
 enum class TlsVersion;
-ILIAS_EXPORT
 enum class TlsVerify;
+ILIAS_EXPORT_END
 
 #if defined(_WIN32)
 namespace win32 {
@@ -112,9 +110,9 @@ enum class TlsBackend {
  * 
  */
 enum class TlsVersion {
-    Tlsv1_2,
-    Tlsv1_3
-};
+    Tlsv1_2, // NOLINT(readability-identifier-naming)
+    Tlsv1_3  // NOLINT(readability-identifier-naming)
+}; 
 
 /**
  * @brief The verify mode for tls

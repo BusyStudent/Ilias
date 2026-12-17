@@ -17,7 +17,7 @@
     #include <linux/sched.h> // CLONE_PIDFD
 #endif // __has_include(<linux/sched.h>)
 
-#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal) && defined(P_PIDFD)
     #define ILIAS_USE_PIDFD
 #else
     #include <sys/socket.h> // socketpair
@@ -25,7 +25,7 @@
     #include <thread>
     #include <mutex>
     #include <map>
-#endif // SYS_pidfd_open && SYS_pidfd_send_signal && SYS_clone3
+#endif // SYS_pidfd_open && SYS_pidfd_send_signal && P_PIDFD
 
 ILIAS_NS_BEGIN
 

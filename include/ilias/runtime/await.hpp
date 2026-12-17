@@ -134,7 +134,7 @@ struct AwaitableResultImpl<Task<T> > { //< FAST PATH
  * @tparam T 
  */
 template <Awaitable T>
-using AwaitableResult = typename AwaitableResultImpl<T>::type;
+using AwaitableResult = AwaitableResultImpl<T>::type;
 
 /**
  * @brief Get the value type of the awaitable sequence 

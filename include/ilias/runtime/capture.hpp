@@ -7,6 +7,7 @@
 #include <vector>
 #include <string>
 
+ILIAS_EXPORT
 ILIAS_NS_BEGIN
 
 namespace runtime {
@@ -15,7 +16,6 @@ namespace runtime {
  * @brief The virtual stack frame for coroutines
  * 
  */
-ILIAS_EXPORT
 class StackFrame {
 public:
     StackFrame() = default;
@@ -68,15 +68,15 @@ public:
         auto msg = std::string {};
         msg += " at ";
         msg += mFilename;
-        msg += ":";
+        msg += ':';
         msg += std::to_string(mLine);
         msg += " (";
         msg += mFunction;
-        msg += ")";
+        msg += ')';
         if (!mMsg.empty()) {
             msg += " (";
             msg += mMsg;
-            msg += ")";
+            msg += ')';
         }
         return msg;
     }
@@ -109,7 +109,6 @@ private:
  * @brief The full stack trace for coroutines
  * 
  */
-ILIAS_EXPORT
 class Stacktrace {
 public:
     enum ColorMode {
@@ -158,7 +157,7 @@ public:
             return str;
         }
 
-        for (auto &frame : mFrames) {
+        for (const auto &frame : mFrames) {
             append("#", gray);
             append(std::to_string(idx), gray);
             append("  "); 
@@ -177,7 +176,7 @@ public:
                 append("]", gray);
             }
             
-            str += "\n";
+            str += '\n';
             idx += 1;
         }
         return str;
@@ -191,10 +190,8 @@ private:
 };
 
 // Mark all formattable
-ILIAS_EXPORT_BEGIN
 ILIAS_FORMATTABLE(StackFrame);
 ILIAS_FORMATTABLE(Stacktrace);
-ILIAS_EXPORT_END
 
 #if ILIAS_CORO_TRACE
 
@@ -220,7 +217,6 @@ private:
  * @brief Capture a source location, currently disabled
  * 
  */
-ILIAS_EXPORT
 using CaptureSource = std::monostate;
 
 #endif // ILIAS_CORO_TRACE
@@ -228,9 +224,7 @@ using CaptureSource = std::monostate;
 } // namespace runtime
 
 // Export to user
-ILIAS_EXPORT
 using runtime::StackFrame;
-ILIAS_EXPORT
 using runtime::Stacktrace;
 
 ILIAS_NS_END

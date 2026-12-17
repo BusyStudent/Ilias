@@ -9,10 +9,8 @@
 
 ILIAS_NS_BEGIN
 
-/**
- * @brief The utility namespace for reflection
- * 
- */
+// Internal used for enum2str
+namespace {
 namespace reflect {
 
 /**
@@ -48,7 +46,7 @@ consteval auto nameof() {
 template <auto T>
 consteval auto nameof2() {
     constexpr auto name = nameof<T>();
-    std::array<char, name.size()> buffer {0};
+    std::array<char, name.size()> buffer{};
     for (size_t i = 0; i < name.size(); ++i) {
         buffer[i] = name[i];
     }
@@ -74,10 +72,11 @@ auto enum2str(std::index_sequence<N...>, T i) -> std::string_view {
 }
 
 } // namespace reflect
+} // namespace
 
 // MARK: IoError
-auto IoCategory::message(int err) const -> std::string {
-    return IoError(err).toString();
+auto IoCategory::message(int value) const -> std::string {
+    return IoError(value).toString();
 }
 
 auto IoCategory::name() const noexcept -> const char * {
@@ -146,16 +145,16 @@ auto IoError::toStd() const -> std::errc {
 }
 
 // MARK: SystemError
-auto SystemCategory::message(int err) const -> std::string {
-    return SystemError(err).toString();
+auto SystemCategory::message(int value) const -> std::string {
+    return SystemError(value).toString();
 }
 
 auto SystemCategory::name() const noexcept -> const char * {
     return "os";
 }
 
-auto SystemCategory::default_error_condition(int err) const noexcept -> std::error_condition {
-    return SystemError(err).toIoError().toStd();
+auto SystemCategory::default_error_condition(int value) const noexcept -> std::error_condition {
+    return SystemError(value).toIoError().toStd();
 }
 
 auto SystemCategory::equivalent(int value, const std::error_condition &other) const noexcept -> bool {
@@ -248,15 +247,17 @@ auto SystemError::toIoError() const -> IoError {
 
 // MARK: DuplexStream
 
-struct ByteChannel {
-    std::mutex mtx; // Protects all the fields
-    StreamBuffer buffer;
-    runtime::CoroHandle reader; // suspend on read
-    runtime::CoroHandle writer; // suspend on write
-    size_t maxSize = 0;
-    bool readerClose = false;
-    bool writerClose = false;
-};
+namespace {
+    struct ByteChannel {
+        std::mutex mtx; // Protects all the fields
+        StreamBuffer buffer;
+        runtime::CoroHandle reader; // suspend on read
+        runtime::CoroHandle writer; // suspend on write
+        size_t maxSize = 0;
+        bool readerClose = false;
+        bool writerClose = false;
+    };
+} // namespace
 
 struct DuplexStream::Impl {
     ByteChannel read;
@@ -276,20 +277,20 @@ auto DuplexStream::make(size_t size) -> std::pair<DuplexStream, DuplexStream> {
     if (size == 0) {
         ILIAS_THROW(std::invalid_argument("Size must be greater than 0"));
     }
-    auto impl = new Impl {};
+    auto *impl = new Impl{};
     impl->read.maxSize = size;
     impl->write.maxSize = size;
 
     return std::pair {
-        DuplexStream {impl, false}, // We use bool flip, to make aother stream write on read buffer and read on write buffer
-        DuplexStream {impl, true}
+        DuplexStream{impl, false}, // We use bool flip, to make aother stream write on read buffer and read on write buffer
+        DuplexStream{impl, true}
     };
 }
 
 
 auto DuplexStream::read(MutableBuffer buffer) -> IoTask<size_t> {
     struct Awaiter {
-        auto await_ready() -> bool {
+        auto await_ready() const -> bool {
             return !chan.buffer.empty() || chan.writerClose; // Has data or no-none will write
         }
         auto await_suspend(runtime::CoroHandle h) -> void {
@@ -318,7 +319,7 @@ auto DuplexStream::read(MutableBuffer buffer) -> IoTask<size_t> {
         auto onStopRequested() -> void {
             ILIAS_ASSERT(!locker.owns_lock(), "We should not in critical section");
             {
-                std::lock_guard locker {chan.mtx};
+                std::scoped_lock locker{chan.mtx};
                 if (!chan.reader) { // We are scheduled or already stopped
                     return;
                 }
@@ -344,7 +345,7 @@ auto DuplexStream::read(MutableBuffer buffer) -> IoTask<size_t> {
 
 auto DuplexStream::write(Buffer buffer) -> IoTask<size_t> {
     struct Awaiter {
-        auto await_ready() -> bool {
+        auto await_ready() const -> bool {
             return chan.buffer.size() < chan.maxSize || chan.readerClose; // Has space or no-one will read
         }
         auto await_suspend(runtime::CoroHandle h) -> void {
@@ -375,7 +376,7 @@ auto DuplexStream::write(Buffer buffer) -> IoTask<size_t> {
         auto onStopRequested() -> void {
             ILIAS_ASSERT(!locker.owns_lock(), "We should not in critical section");
             {
-                std::lock_guard locker {chan.mtx};
+                std::scoped_lock locker{chan.mtx};
                 if (!chan.writer) { // We are scheduled or already stopped
                     return;
                 }

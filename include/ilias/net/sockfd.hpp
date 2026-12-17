@@ -590,7 +590,7 @@ public:
 ILIAS_NS_END
 
 // Formatter
-#if !defined(ILIAS_NO_FORMATTER)
+#if !defined(ILIAS_NO_FORMAT)
 ILIAS_FORMATTER(ilias::SocketView) {
     auto format(const auto &sock, auto &ctxt) const {
         return format_to(ctxt.out(), "{}", sock.get());
@@ -602,4 +602,4 @@ ILIAS_FORMATTER(ilias::Socket) {
         return format_to(ctxt.out(), "{}", sock.get());
     }
 };
-#endif // ILIAS_NO_FORMATTER
+#endif // ILIAS_NO_FORMAT

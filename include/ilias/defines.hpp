@@ -18,21 +18,8 @@
  */
 
 #include <ilias/detail/config.hpp>
+#include <ilias/detail/compiler.hpp>
 #define _ILIAS_DEFINES_H_
-
-// GCC PR C++/124584:
-// Destructors of tuple-protocol structured bindings may be skipped
-// when they cross a coroutine suspension point.
-// See more info: https://gcc.gnu.org/bugzilla/show_bug.cgi?id=124584
-#if defined(__GNUC__) && !defined(__clang__)
-    #if (__GNUC__ == 15 && __GNUC_MINOR__ <= 3) || (__GNUC__ == 16 && __GNUC_MINOR__ < 2)
-        #warning "ilias: Your GCC version is affected by GCC PR C++/124584.           \
-            Coroutine structured bindings may have incorrect object lifetime cleanup, \
-            potentially causing deadlocks and undefined behavior.                     \
-            Please upgrade to GCC 16.2+ or use GCC 14.x."
-        #define ILIAS_GCC_PR124584_AFFECTED 
-    #endif // __GNUC__ == 15 && __GNUC_MINOR__ <= 3) || (__GNUC__ == 16 && __GNUC_MINOR__ < 2)
-#endif // __GNUC__
 
 // Platform detection
 #if   defined(_WIN32)
@@ -50,33 +37,6 @@
 #else
     #error "Unsupported platform"
 #endif // _WIN32
-
-// Compiler check
-#if   defined(_MSC_VER)
-    #define ILIAS_NO_UNIQUE_ADDRESS msvc::no_unique_address
-    #define ILIAS_ATTRIBUTE(x)  __declspec(x)
-    #define ILIAS_UNREACHABLE() __assume(0)
-    #define ILIAS_TRAP()        __debugbreak()
-#elif defined(__GNUC__)
-    #define ILIAS_ATTRIBUTE(x)  __attribute__((x))
-    #define ILIAS_UNREACHABLE() __builtin_unreachable()
-    #define ILIAS_TRAP()        __builtin_trap()
-#else
-    #define ILIAS_ATTRIBUTE(x)  // no-op
-    #define ILIAS_UNREACHABLE() ::abort()
-    #define ILIAS_TRAP()        ::abort()
-#endif // _MSC_VER
-
-#if  !defined(ILIAS_NO_UNIQUE_ADDRESS)
-    #define ILIAS_NO_UNIQUE_ADDRESS no_unique_address
-#endif // ILIAS_NO_UNIQUE_ADDRESS
-
-// Because clang-cl may define _MSC_VER, so we check it on here
-#if  !defined(__GNUC__)
-    #define ILIAS_GNUC(...) // no-op
-#else
-    #define ILIAS_GNUC(...) __VA_ARGS__
-#endif // __GNUC__
 
 // Library mode
 #if   defined(ILIAS_STATIC)    // Static library, no-op
@@ -103,17 +63,6 @@
     #define ILIAS_EXPORT_END
     #define ILIAS_EXPORT
 #endif // ILIAS_MODULE
-
-// Exception check
-#if !defined(__cpp_exceptions) || defined(ILIAS_NO_EXCEPTIONS)
-    #define ILIAS_TRY_EXCEPTION if constexpr(true)
-    #define ILIAS_THROW(...) ::abort()
-    #define ILIAS_CATCH(...) if constexpr(false)
-#else
-    #define ILIAS_TRY_EXCEPTION try
-    #define ILIAS_THROW(...) throw(__VA_ARGS__)
-    #define ILIAS_CATCH(...) catch(__VA_ARGS__)
-#endif // __cpp_exceptions || ILIAS_NO_EXCEPTIONS
 
 // Utils macro
 #define ILIAS_NS_BEGIN namespace ilias {

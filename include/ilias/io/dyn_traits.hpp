@@ -8,19 +8,15 @@
 
 ILIAS_NS_BEGIN
 
+ILIAS_EXPORT_BEGIN
 // Forward declarations
-ILIAS_EXPORT
 class ReadableView;
-ILIAS_EXPORT
 class WritableView;
-ILIAS_EXPORT
 class StreamView;
-ILIAS_EXPORT
 class DynReadable;
-ILIAS_EXPORT
 class DynWritable;
-ILIAS_EXPORT
 class DynStream;
+ILIAS_EXPORT_END
 
 // The implementation of the trait
 namespace dyn_traits {
@@ -186,7 +182,7 @@ public:
     }
 
     // operator
-    auto operator ==(const StreamView &other) const noexcept -> bool {
+    constexpr auto operator ==(const StreamView &other) const noexcept -> bool {
         return mObject == other.mObject;
     }
 
@@ -196,7 +192,7 @@ public:
      * @return true 
      * @return false 
      */
-    explicit operator bool() const noexcept {
+    constexpr explicit operator bool() const noexcept {
         return mObject != nullptr;
     }
 protected:
@@ -354,7 +350,7 @@ public:
     }
 
     // operator
-    auto operator ==(const ReadableView &other) const noexcept -> bool {
+    constexpr auto operator ==(const ReadableView &other) const noexcept -> bool {
         return mObject == other.mObject;
     }
 
@@ -364,7 +360,7 @@ public:
      * @return true 
      * @return false 
      */
-    explicit operator bool() const noexcept {
+    constexpr explicit operator bool() const noexcept {
         return mObject != nullptr;
     }
 protected:
@@ -439,7 +435,7 @@ public:
     }
 
     // operator
-    auto operator ==(const WritableView &other) const noexcept -> bool {
+    constexpr auto operator ==(const WritableView &other) const noexcept -> bool {
         return mObject == other.mObject;
     }
 
@@ -447,7 +443,7 @@ public:
      * @brief Check is empty?
      * 
      */
-    explicit operator bool() const noexcept {
+    constexpr explicit operator bool() const noexcept {
         return mObject != nullptr;
     }
 protected:

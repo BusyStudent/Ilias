@@ -9,7 +9,6 @@ ILIAS_NS_BEGIN
 using namespace sync;
 
 // MARK: WaitQueue
-WaitQueue::WaitQueue() noexcept = default;
 WaitQueue::~WaitQueue() {
     // LCOV_EXCL_START
     if (mWaiters.empty()) {
@@ -39,7 +38,7 @@ auto WaitQueue::wakeupOne() -> void {
 auto WaitQueue::wakeupAll() -> void {
     intrusive::List<WaiterBase> ready {};
     {
-        std::lock_guard locker {*this};
+        std::scoped_lock locker{*this};
         for (auto it = mWaiters.begin(); it != mWaiters.end(); ) {
             auto &waiter = *it;
             if (waiter.onWakeupRaw()) {
@@ -70,12 +69,13 @@ auto WaitQueue::unlock() -> void {
 
 // MARK: WaiterBase
 // Use isLinked & mQueue to handle the race condition
+inline
 auto WaiterBase::onWakeupRaw() -> bool {
     if (!mOnWakeup(*this)) {
         return false;
     }
     // Decide to wakeup, set it, wakup win!
-    std::atomic_ref {mWaiting}.store(false);
+    std::atomic_ref{mWaiting}.store(false);
     return true;
 }
 
@@ -94,7 +94,7 @@ auto WaiterBase::resume() -> void {
 auto AwaiterBase::await_suspend(runtime::CoroHandle caller) -> bool {
     mCaller = caller;
     {
-        std::lock_guard locker {mQueue};
+        std::scoped_lock locker{mQueue};
         if (mOnWakeup(*this)) { // Check condition
             return false; // Condition is true, don't wait
         }
@@ -102,18 +102,18 @@ auto AwaiterBase::await_suspend(runtime::CoroHandle caller) -> bool {
     }
 
     // Enter race now.
-    mReg.register_<&AwaiterBase::onStopRequested>(caller.stopToken(), this);
+    mReg.emplace(caller.stopToken(), Proxy{*this});
     return true;
 }
 
 inline
-auto AwaiterBase::onStopRequested() -> void {
-    std::atomic_ref ref {mWaiting};
+auto AwaiterBase::onStopRequested() noexcept -> void {
+    std::atomic_ref ref{mWaiting};
     if (!ref.load()) { // We already got the wakeup, ignore it
         return;
     }
     {
-        std::lock_guard locker {mQueue};
+        std::scoped_lock locker{mQueue};
         if (!isLinked()) { // Already wakeup
             return;
         }
