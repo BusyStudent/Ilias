@@ -8,6 +8,7 @@
 #include <ilias/log.hpp>
 #include <concepts> // std::convertible_to
 #include <atomic> // std::atomic_ref
+#include <memory> // std::destroy_at
 
 ILIAS_NS_BEGIN
 
@@ -24,13 +25,14 @@ public:
         ILIAS_ASSUME(!isLinked(), "WaiterBase is destroyed while still in queue, why?, INTERNAL BUG!!");
     }
 private:
-    auto onWakeupRaw() -> bool; // The Lock was held while calling this function
+    auto onWakeupRaw() noexcept -> bool; // The Lock was held while calling this function
     auto resume() -> void;
 
     WaitQueue &mQueue;
-    bool     (*mOnWakeup)(WaiterBase &self) = nullptr; // Check the wakup condition, return true if the waiter should be resumed
+    bool     (*mOnWakeup)(WaiterBase &self) noexcept = nullptr; // Check the wakup condition, return true if the waiter should be resumed
     bool       mWaiting  = true;
-    bool       mBlocking = false; // True on this waiter is blocking on the queue, use this var to wakeup
+    bool       mBlocking = false;        // True on this waiter is blocking on the queue, use this var to wakeup
+    bool       mHasStopCallback = false; // Did the stop callback is constructed ?
     runtime::CoroHandle mCaller; // Used by AwaiterBase
 template <typename T>
 friend class WaitAwaiter;
@@ -43,6 +45,7 @@ class [[nodiscard]] AwaiterBase : public WaiterBase {
 public:
     AwaiterBase(WaitQueue &queue) : WaiterBase(queue) {}
     AwaiterBase(AwaiterBase &&) = default;
+    ~AwaiterBase();
 
     // This method will also lock the queue, so make sure the queue is not locked before suspend
     ILIAS_API
@@ -67,13 +70,15 @@ private:
     */
     auto onStopRequested() noexcept -> void;
 
+    // Using bool in parent and manually destroy to compress the space
     struct Proxy {
-        auto operator ()() const noexcept {
+        auto operator ()() const noexcept -> void {
             return self.onStopRequested();
         }
         AwaiterBase &self;
     };
-    runtime::StopCallbackEx<Proxy> mReg;
+    using Callback = runtime::StopCallback<Proxy>;
+    alignas(Callback) std::byte mCallback[sizeof(Callback)];
 };
 
 // The wait queue used to manage, FIFO, can't destroy until all waiters are notified
@@ -84,19 +89,19 @@ public:
     ~WaitQueue();
 
     // Lock / Unlock the queue
-    auto lock() -> void;
-    auto unlock() -> void;
+    auto lock() noexcept -> void;
+    auto unlock() noexcept -> void;
 
     // Wakeup one, no-op on empty queue, it will skip the waiter (if not satisfied the predicate) in the queue
     // Precondition: the queue must not be ```locked```
-    auto wakeupOne() -> void;
-    auto wakeupAll() -> void;
+    auto wakeupOne() noexcept -> void;
+    auto wakeupAll() noexcept -> void;
     auto operator =(const WaitQueue &) = delete;
 
     // Blocking wait, it will block the current thread until the predicate is satisfied
     // Precondition: the queue must not be ```locked```
     template <std::predicate Fn>
-    auto blockingWait(Fn pred) -> void;
+    auto blockingWait(Fn pred) noexcept -> void;
 private:
     intrusive::List<WaiterBase>  mWaiters;
     FutexMutex                   mMutex; // Protect the mWaiters, it is smaller
@@ -126,14 +131,14 @@ public:
         return false;
     }
 private:
-    static auto proxy(WaiterBase &self) -> bool {
+    static auto proxy(WaiterBase &self) noexcept -> bool {
         return static_cast<T &>(self).onWakeup(); // Call onWakeup
     }
 };
 
 // Implementation
 template <std::predicate Fn>
-auto WaitQueue::blockingWait(Fn pred) -> void {
+inline auto WaitQueue::blockingWait(Fn pred) noexcept -> void {
     struct Waiter : public WaiterBase {
         Waiter(WaitQueue &queue, Fn fn) : WaiterBase(queue), mFn(std::move(fn)) {
             mOnWakeup = proxy;
@@ -155,7 +160,7 @@ auto WaitQueue::blockingWait(Fn pred) -> void {
             std::atomic_ref{mBlocking}.wait(true); // Wait it to be set to false
         }
 
-        static auto proxy(WaiterBase &self) -> bool {
+        static auto proxy(WaiterBase &self) noexcept -> bool {
             return static_cast<Waiter &>(self).mFn();
         }
 
@@ -176,6 +181,12 @@ auto WaitQueue::blockingWait(Fn pred) -> void {
 
     Waiter waiter{*this, std::move(pred)};
     waiter.suspend();
+}
+
+inline AwaiterBase::~AwaiterBase() {
+    if (mHasStopCallback) {
+        std::destroy_at(std::launder(reinterpret_cast<Callback*>(mCallback)));
+    }
 }
 
 } // namespace sync

@@ -8,6 +8,7 @@
 #include <ilias/runtime/await.hpp> // Awaitable
 #include <coroutine> // std::coroutine_handle<>
 #include <utility> // std::exchange
+#include <memory> // std::allocator_arg_t
 
 #if defined(_MSC_VER) || defined(__clang__) || defined(__GNUC__)
     #define ILIAS_USE_CORO_ABI 1
@@ -19,8 +20,8 @@ ILIAS_NS_BEGIN
 namespace runtime {
 
 // Memory pool for coroutines
-ILIAS_API extern auto allocate(size_t n) -> void *;
-ILIAS_API extern auto deallocate(void *ptr, size_t n) noexcept -> void;
+ILIAS_API extern auto allocate(std::size_t n) -> void *;
+ILIAS_API extern auto deallocate(void *ptr, std::size_t n) noexcept -> void;
 
 // Helper class to switch between coroutines
 class SwitchCoroutine {
@@ -59,17 +60,35 @@ public:
     }
 };
 
-// Forward declarations
-ILIAS_EXPORT
-class CoroContext;
+// Helper class
+class AllocBase {
+public:
+    using DeallocateHandler = void (*)(void *, std::size_t) noexcept;
 
-ILIAS_EXPORT
+    // TODO: Alloc support
+
+    // promise_type promise;
+    // DeallocateHandler dealloc;
+    // Alloc alloc;
+
+    // Memory pool for coroutines (maybe.)
+    auto operator new(std::size_t n) -> void * {
+        return allocate(n);
+    }
+
+    auto operator delete(void *ptr, std::size_t n) noexcept -> void {
+        return deallocate(ptr, n);
+    }
+};
+
+ILIAS_EXPORT_BEGIN
+
+// Forward declarations
+class CoroContext;
 class CoroHandle;
 
 // Handler for stopped and completion
-ILIAS_EXPORT
 using StoppedHandler = void (*)(CoroContext &) noexcept;
-ILIAS_EXPORT
 using CompletionHandler = void (*)(CoroContext &) noexcept;
 
 // MARK: CoroContext
@@ -88,7 +107,6 @@ using CompletionHandler = void (*)(CoroContext &) noexcept;
 //   used for cooperative cancellation.
 // - Contexts built with std::nostopstate are intentionally not cancellable.
 // - Contexts should be Pinned to memory before any coroutine runs
-ILIAS_EXPORT
 class CoroContext {
 public:
     CoroContext() = default;
@@ -107,7 +125,7 @@ public:
 
     // Check if the coroutine is stopped
     auto isStopped() const noexcept -> bool {
-        return reinterpret_cast<uintptr_t>(mStoppedHandler) == static_cast<uintptr_t>(-1);
+        return reinterpret_cast<std::uintptr_t>(mStoppedHandler) == static_cast<std::uintptr_t>(-1);
     }
 
     auto executor() const noexcept -> Executor & {
@@ -159,9 +177,11 @@ private:
 friend class CoroHandle;
 };
 
+ILIAS_EXPORT_END
+
 // MARK: CoroPromise
 // The common part of all stackless coroutines
-class CoroPromise {
+class CoroPromise : public AllocBase {
 public:
     CoroPromise(const CoroPromise &) = delete;
     CoroPromise() = default;
@@ -236,15 +256,6 @@ public:
 
     auto rethrowIfAny() -> void {
         return takeException().rethrowIfAny();
-    }
-
-    // Memory pool for coroutines (maybe.)
-    auto operator new(size_t n) -> void * {
-        return allocate(n);
-    }
-
-    auto operator delete(void *ptr, size_t n) noexcept -> void {
-        return deallocate(ptr, n);
     }
 private:
     // Doing sth before the coroutine starts

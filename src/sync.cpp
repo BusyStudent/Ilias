@@ -20,8 +20,8 @@ WaitQueue::~WaitQueue() {
     // LCOV_EXCL_STOP
 }
 
-auto WaitQueue::wakeupOne() -> void {
-    std::unique_lock locker {*this};
+auto WaitQueue::wakeupOne() noexcept -> void {
+    std::unique_lock locker{*this};
     for (auto it = mWaiters.begin(); it != mWaiters.end(); ++it) {
         auto &waiter = *it;
         if (waiter.onWakeupRaw()) { // Got one
@@ -35,8 +35,8 @@ auto WaitQueue::wakeupOne() -> void {
     }
 }
 
-auto WaitQueue::wakeupAll() -> void {
-    intrusive::List<WaiterBase> ready {};
+auto WaitQueue::wakeupAll() noexcept -> void {
+    intrusive::List<WaiterBase> ready{};
     {
         std::scoped_lock locker{*this};
         for (auto it = mWaiters.begin(); it != mWaiters.end(); ) {
@@ -59,18 +59,18 @@ auto WaitQueue::wakeupAll() -> void {
     }
 }
 
-auto WaitQueue::lock() -> void {
+auto WaitQueue::lock() noexcept -> void {
     mMutex.lock();
 }
 
-auto WaitQueue::unlock() -> void {
+auto WaitQueue::unlock() noexcept -> void {
     mMutex.unlock();
 }
 
 // MARK: WaiterBase
 // Use isLinked & mQueue to handle the race condition
 inline
-auto WaiterBase::onWakeupRaw() -> bool {
+auto WaiterBase::onWakeupRaw() noexcept -> bool {
     if (!mOnWakeup(*this)) {
         return false;
     }
@@ -81,7 +81,7 @@ auto WaiterBase::onWakeupRaw() -> bool {
 
 inline
 auto WaiterBase::resume() -> void {
-    std::atomic_ref blocking {mBlocking}; // Is someone blocking wait on it?
+    std::atomic_ref blocking{mBlocking}; // Is someone blocking wait on it?
     if (blocking.exchange(false)) { // A caller is use blockingWait on it
         blocking.notify_one();
     }
@@ -102,7 +102,8 @@ auto AwaiterBase::await_suspend(runtime::CoroHandle caller) -> bool {
     }
 
     // Enter race now.
-    mReg.emplace(caller.stopToken(), Proxy{*this});
+    std::construct_at(reinterpret_cast<Callback*>(mCallback), caller.stopToken(), Proxy{*this});
+    mHasStopCallback = true; // The mCallack is constructed
     return true;
 }
 

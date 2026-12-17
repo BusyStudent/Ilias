@@ -67,6 +67,21 @@ jobs:
             -m ${{ matrix.mode }} \
             -k ${{ matrix.kind }} \
             --dev=y -y
+  
+      # Fix: VS 18 MSVC STL requires Clang 22+
+      - name: Select VS bundled Clang
+        if: matrix.toolchain == 'clang-cl'
+        shell: pwsh
+        run: |
+          $clangBin = "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Tools\Llvm\x64\bin"
+
+          if (!(Test-Path "$clangBin\clang-cl.exe")) {
+            throw "VS bundled clang-cl not found"
+          }
+
+          "$clangBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          & "$clangBin\clang-cl.exe" --version
 
       - name: Configure MSVC/clang-cl
         if: matrix.toolchain != 'mingw'
