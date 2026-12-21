@@ -38,11 +38,6 @@ target("ilias")
             set_symbols("hidden")
         end
 
-        -- Add anl for no-android  
-        if not is_plat("android") and not os.getenv("TERMUX_VERSION") then
-            add_syslinks("anl") 
-        end
-
         add_files("linux/*.cpp")
         add_syslinks("pthread", "dl", "rt", {public = true})
     end

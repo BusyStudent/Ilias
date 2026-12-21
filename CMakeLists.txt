@@ -72,7 +72,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${PLATFORM_SRCS}
     )
 
-    list(APPEND LIBS pthread dl anl rt)
+    list(APPEND LIBS pthread dl rt)
     
     if(ILIAS_TLS)
         list(APPEND SRCS src/tls/openssl.cpp)

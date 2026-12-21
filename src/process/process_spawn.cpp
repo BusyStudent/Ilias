@@ -4,10 +4,10 @@
 #if defined(_WIN32)
     #include <ilias/detail/win32defs.hpp>
 #else
-    #include <sys/poll.h> // POLLIN
     #include <sys/wait.h> // waitpid
     #include <unistd.h> // pipe, vfork, execve
     #include <csignal> // SIGCHLD
+    #include <poll.h> // POLLIN
     #include <cerrno>
     #include "pidfd.hpp"
 #endif // _WIN32

@@ -17,7 +17,12 @@
 
 #if !defined(__cpp_exceptions)
     #error "Fiber need to use exceptions to unwind the stack"
-#endif
+#endif // __cpp_exceptions
+
+// Valgrind & asan support if enabled
+#if !defined(NDEBUG) && __has_include(<valgrind/valgrind.h>)
+    #include <valgrind/valgrind.h>
+#endif // !NDEBUG && __has_include(<valgrind/valgrind.h>)
 
 ILIAS_NS_BEGIN
 
@@ -72,6 +77,7 @@ public:
         sys::ucontext_t self {};
         void           *mmapPtr = nullptr;
         size_t          mmapSize = 0;
+        unsigned int    valgrindId = 0; // Used for valrgind check
     } posix;
 #endif // _WIN32
 
@@ -130,6 +136,11 @@ auto FiberContextImpl::main() -> void {
 auto FiberContextImpl::destroyImpl() -> void {
     ILIAS_ASSERT(!mRunning, "Cannot destroy a running fiber");
     ILIAS_ASSERT(!(mStarted && !mComplete), "Cannot destroy a suspended fiber");
+
+    // Notify valgrind
+#if defined(VALGRIND_STACK_DEREGISTER)
+    VALGRIND_STACK_DEREGISTER(posix.valgrindId);
+#endif // VALGRIND_STACK_DEREGISTER
 
     // Ok, safe to destroy
 #if defined(_WIN32)
@@ -231,10 +242,10 @@ auto FiberContext::resume() -> bool {
 }
 
 auto FiberContext::wait(runtime::CaptureSource where) -> void {
-    auto self = static_cast<FiberContextImpl *>(this);
+    auto *self = static_cast<FiberContextImpl *>(this);
     if (!resume()) { // If not complete, enter the event loop
         auto stopSource = runtime::StopSource {};
-        auto handler = [](auto ctxt, void *source) noexcept {
+        auto handler = [](auto *, void *source) noexcept {
             static_cast<runtime::StopSource *>(source)->request_stop();
         };
         self->mCompletionHandler = handler;
@@ -272,7 +283,7 @@ auto FiberContext::create4(FiberEntry *entry) -> FiberContext * {
     // Allocate a stack
     size_t pageSize = ::sysconf(_SC_PAGESIZE);
     size_t mmapSize = entry->stackSize + pageSize; // Add one guard page
-    auto mmapPtr = ::mmap(nullptr, mmapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    auto *mmapPtr = ::mmap(nullptr, mmapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
     if (mmapPtr == MAP_FAILED) {
         ILIAS_THROW(std::bad_alloc{});
     }
@@ -282,9 +293,14 @@ auto FiberContext::create4(FiberEntry *entry) -> FiberContext * {
     }
 
     // Calc the stack
-    auto stack = static_cast<char *>(mmapPtr) + pageSize;
+    auto *stack = static_cast<char *>(mmapPtr) + pageSize;
     ctxt->posix.mmapPtr = mmapPtr;
     ctxt->posix.mmapSize = mmapSize;
+
+    // Notify valgrind
+#if defined(VALGRIND_STACK_REGISTER)
+    ctxt->posix.valgrindId = VALGRIND_STACK_REGISTER(stack, stack + entry->stackSize);
+#endif // VALGRIND_STACK_REGISTER
 
     // Create the context
     sys::getcontext(&ctxt->posix.self);
@@ -300,7 +316,7 @@ auto FiberContext::create4(FiberEntry *entry) -> FiberContext * {
 }
 
 auto FiberContext::valuePointer() -> void * {
-    auto self = static_cast<FiberContextImpl *>(this);
+    auto *self = static_cast<FiberContextImpl *>(this);
     ILIAS_ASSERT(self->mComplete, "Fiber not complete yet");
     ILIAS_ASSERT(!self->isStopped(), "Fiber is stopped, no value provided");
     self->mException.rethrowIfAny();
@@ -347,7 +363,7 @@ auto shutdown() -> void {}
 using namespace fiber;
 
 auto this_fiber::yield() -> void {
-    auto cur = FiberContextImpl::current();
+    auto *cur = FiberContextImpl::current();
     cur->schedule();
     cur->suspend();
 }
@@ -358,12 +374,12 @@ auto this_fiber::stopToken() -> runtime::StopToken {
 
 auto this_fiber::detail::await(runtime::CoroHandle handle, runtime::CaptureSource source) -> void {
     auto handler = [](runtime::CoroContext &ctxt) noexcept {
-        auto self = static_cast<FiberContextImpl *>(ctxt.userdata());
+        auto *self = static_cast<FiberContextImpl *>(ctxt.userdata());
         if (self) {
             self->schedule();
         }
     };
-    auto fiber = FiberContextImpl::current();
+    auto *fiber = FiberContextImpl::current();
 
     // Forward the stop to the context
     runtime::CoroContext ctxt {};
@@ -392,13 +408,13 @@ auto this_fiber::detail::await(runtime::CoroHandle handle, runtime::CaptureSourc
     // Ok check the stop, if it is stopped, forward the stop to the caller
     ctxt.tracing().complete();
     if (ctxt.isStopped()) {
-        throw FiberCancellation {};
+        throw FiberCancellation{}; // NOLINT(bugprone-std-exception-baseclass), It is intended
     }
 }
 
 // MARK: FiberAwaiter
 auto FiberAwaiterBase::await_suspend(runtime::CoroHandle caller) -> void {
-    auto ctxt = static_cast<FiberContextImpl *>(mHandle.get());
+    auto *ctxt = static_cast<FiberContextImpl *>(mHandle.get());
     ctxt->mCompletionHandler = onCompletion;
     ctxt->mUser = this;
     mCaller = caller;
@@ -410,7 +426,7 @@ inline auto FiberAwaiterBase::onStopRequested() -> void {
 }
 
 inline auto FiberAwaiterBase::onCompletion(FiberContext *ctxt, void *_self) noexcept -> void {
-    auto self = static_cast<FiberAwaiterBase *>(_self);
+    auto *self = static_cast<FiberAwaiterBase *>(_self);
     if (ctxt->isStopped()) {
         self->mCaller.setStopped(); // Forward the stop to the caller
         return;

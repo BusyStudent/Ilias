@@ -22,23 +22,368 @@
     #include <ucontext.h>
 #endif // __has_include(<ucontext.h>)
 
+#if !defined(__GLIBC__ )
+    #define ILIAS_NO_UCONTEXT_OP
+#endif // __GLIBC__
+
 ILIAS_NS_BEGIN
 
-// Pollyfill of the ucontext on some platform (like android)
+// Pollyfill of the ucontext on some platform (like android or musl)
 namespace sys {
+namespace { // NOLINT, enforce internal linkage
 
 #if __has_include(<ucontext.h>)
-// On android, the system header provide it
+// On android or musl, the system header provide it
 using ::ucontext_t;
 #endif // __has_include(<ucontext.h>)
 
-#if __has_include(<ucontext.h>) && !defined(__ANDROID__)
+#if __has_include(<ucontext.h>) && !defined(ILIAS_NO_UCONTEXT_OP)
 using ::makecontext;
 using ::swapcontext;
 using ::getcontext;
 using ::setcontext;
+#elif defined(__x86_64__) || defined(__amd64__)
+
+// MARK: x86_64
+// https://github.com/kaniini/libucontext/tree/master/arch/x86_64
+
+// NOLINTBEGIN
+// Register indices in mcontext_t::gregs (Linux x86_64 ABI, avoid _GNU_SOURCE requirement on musl)
+inline constexpr size_t IDX_R8  = 0;
+inline constexpr size_t IDX_R9  = 1;
+inline constexpr size_t IDX_R10 = 2;
+inline constexpr size_t IDX_R11 = 3;
+inline constexpr size_t IDX_R12 = 4;
+inline constexpr size_t IDX_R13 = 5;
+inline constexpr size_t IDX_R14 = 6;
+inline constexpr size_t IDX_R15 = 7;
+inline constexpr size_t IDX_RDI = 8;
+inline constexpr size_t IDX_RSI = 9;
+inline constexpr size_t IDX_RBP = 10;
+inline constexpr size_t IDX_RBX = 11;
+inline constexpr size_t IDX_RDX = 12;
+inline constexpr size_t IDX_RAX = 13;
+inline constexpr size_t IDX_RCX = 14;
+inline constexpr size_t IDX_RSP = 15;
+inline constexpr size_t IDX_RIP = 16;
+
+#ifdef REG_R8
+static_assert(IDX_R8  == REG_R8);
+static_assert(IDX_R9  == REG_R9);
+static_assert(IDX_R10 == REG_R10);
+static_assert(IDX_R11 == REG_R11);
+static_assert(IDX_R12 == REG_R12);
+static_assert(IDX_R13 == REG_R13);
+static_assert(IDX_R14 == REG_R14);
+static_assert(IDX_R15 == REG_R15);
+static_assert(IDX_RDI == REG_RDI);
+static_assert(IDX_RSI == REG_RSI);
+static_assert(IDX_RBP == REG_RBP);
+static_assert(IDX_RBX == REG_RBX);
+static_assert(IDX_RDX == REG_RDX);
+static_assert(IDX_RAX == REG_RAX);
+static_assert(IDX_RCX == REG_RCX);
+static_assert(IDX_RSP == REG_RSP);
+static_assert(IDX_RIP == REG_RIP);
+#endif // REG_R8
+
+template <typename T>
+struct _fpstate_type;
+template <typename T>
+struct _fpstate_type<T *> {
+    using type = T;
+};
+
+template <size_t N>
+inline constexpr size_t REG_OFFSET = offsetof(ucontext_t, uc_mcontext.gregs[N]);
+
+inline constexpr size_t FPREGS_OFFSET = offsetof(ucontext_t, uc_mcontext.fpregs);
+
+inline constexpr size_t FPREGSMEM_OFFSET = offsetof(ucontext_t, __fpregs_mem);
+
+inline constexpr size_t MXCSR_OFFSET = offsetof(typename _fpstate_type<::fpregset_t>::type, mxcsr);
+
+// Assertion for ABI
+static_assert(REG_OFFSET<IDX_R8> == 40);
+static_assert(REG_OFFSET<IDX_RIP> == 168);
+static_assert(FPREGS_OFFSET == 224);
+static_assert(MXCSR_OFFSET == 24);
+static_assert(sizeof(ucontext_t::__fpregs_mem) >= sizeof(typename _fpstate_type<::fpregset_t>::type));
+
+[[using gnu: naked, visibility("hidden")]]
+inline auto setcontext(const ucontext_t * /* ucp */) noexcept -> int {
+    asm(
+        // %rdi = ucp
+
+        // restore x87 FPU env and MXCSR if fpregs != nullptr
+        "movq %c[fpregs](%%rdi), %%rcx\n\t"
+        "testq %%rcx, %%rcx\n\t"
+        "jz 1f\n\t"
+        "fldenv (%%rcx)\n\t"
+        "ldmxcsr %c[mxcsr](%%rcx)\n"
+        "1:\n\t"
+
+        // restore stack pointer and callee-saved registers
+        "movq %c[rsp](%%rdi), %%rsp\n\t"
+        "movq %c[rbx](%%rdi), %%rbx\n\t"
+        "movq %c[rbp](%%rdi), %%rbp\n\t"
+        "movq %c[r12](%%rdi), %%r12\n\t"
+        "movq %c[r13](%%rdi), %%r13\n\t"
+        "movq %c[r14](%%rdi), %%r14\n\t"
+        "movq %c[r15](%%rdi), %%r15\n\t"
+
+        // push target RIP onto the new stack for ret
+        "movq %c[rip](%%rdi), %%rcx\n\t"
+        "pushq %%rcx\n\t"
+
+        // restore return value & argument registers (restore %rdi last)
+        "movq %c[rax](%%rdi), %%rax\n\t"
+        "movq %c[rsi](%%rdi), %%rsi\n\t"
+        "movq %c[rdx](%%rdi), %%rdx\n\t"
+        "movq %c[rcx](%%rdi), %%rcx\n\t"
+        "movq %c[r8](%%rdi),  %%r8\n\t"
+        "movq %c[r9](%%rdi),  %%r9\n\t"
+        "movq %c[rdi](%%rdi), %%rdi\n\t"
+
+        "ret\n\t"
+        :
+        : [r8] "i"(REG_OFFSET<IDX_R8>),
+          [r9] "i"(REG_OFFSET<IDX_R9>),
+          [r12] "i"(REG_OFFSET<IDX_R12>),
+          [r13] "i"(REG_OFFSET<IDX_R13>),
+          [r14] "i"(REG_OFFSET<IDX_R14>),
+          [r15] "i"(REG_OFFSET<IDX_R15>),
+          [rdi] "i"(REG_OFFSET<IDX_RDI>),
+          [rsi] "i"(REG_OFFSET<IDX_RSI>),
+          [rbp] "i"(REG_OFFSET<IDX_RBP>),
+          [rbx] "i"(REG_OFFSET<IDX_RBX>),
+          [rdx] "i"(REG_OFFSET<IDX_RDX>),
+          [rax] "i"(REG_OFFSET<IDX_RAX>),
+          [rcx] "i"(REG_OFFSET<IDX_RCX>),
+          [rsp] "i"(REG_OFFSET<IDX_RSP>),
+          [rip] "i"(REG_OFFSET<IDX_RIP>),
+          [fpregs] "i"(FPREGS_OFFSET),
+          [mxcsr] "i"(MXCSR_OFFSET)
+        : "memory"
+    );
+}
+
+[[using gnu: visibility("hidden"), noreturn]]
+inline auto _trampoline_tail(ucontext_t *link) noexcept -> void {
+    if (!link) {
+        ::exit(0);
+    }
+    sys::setcontext(link);
+    __builtin_unreachable();
+}
+
+[[using gnu: naked, visibility("hidden")]]
+inline auto trampoline() noexcept -> void {
+    asm(
+        // %rbx points to the stack slot holding uc_link;
+        // 8(%rbx) holds &_trampoline_tail arranged by makecontext.
+        "movq %rbx, %rsp\n\t"
+        "movq (%rsp), %rdi\n\t"
+        "movq 8(%rsp), %rax\n\t"
+        "andq $-16, %rsp\n\t"
+        "call *%rax\n\t"
+    );
+}
+
+[[using gnu: naked, visibility("hidden")]]
+inline auto getcontext(ucontext_t * /* ucp */) noexcept -> int {
+    asm(
+        // %rdi = ucp
+
+        // save callee-saved registers
+        "movq %%rbx, %c[rbx](%%rdi)\n\t"
+        "movq %%rbp, %c[rbp](%%rdi)\n\t"
+        "movq %%r12, %c[r12](%%rdi)\n\t"
+        "movq %%r13, %c[r13](%%rdi)\n\t"
+        "movq %%r14, %c[r14](%%rdi)\n\t"
+        "movq %%r15, %c[r15](%%rdi)\n\t"
+
+        // save argument registers and return value 0
+        "movq %%rdi, %c[rdi](%%rdi)\n\t"
+        "movq %%rsi, %c[rsi](%%rdi)\n\t"
+        "movq %%rdx, %c[rdx](%%rdi)\n\t"
+        "movq %%rcx, %c[rcx](%%rdi)\n\t"
+        "movq %%r8,  %c[r8](%%rdi)\n\t"
+        "movq %%r9,  %c[r9](%%rdi)\n\t"
+        "movq $0,    %c[rax](%%rdi)\n\t"
+
+        // save return address (RIP) and caller's RSP
+        "movq (%%rsp), %%rcx\n\t"
+        "movq %%rcx, %c[rip](%%rdi)\n\t"
+        "leaq 8(%%rsp), %%rcx\n\t"
+        "movq %%rcx, %c[rsp](%%rdi)\n\t"
+
+        // save x87 FPU env (fnstenv masks exceptions, so reload via fldenv) and MXCSR
+        "leaq %c[fpregsmem](%%rdi), %%rcx\n\t"
+        "movq %%rcx, %c[fpregs](%%rdi)\n\t"
+        "fnstenv (%%rcx)\n\t"
+        "fldenv (%%rcx)\n\t"
+        "stmxcsr %c[mxcsr](%%rcx)\n\t"
+
+        "xorl %%eax, %%eax\n\t"
+        "ret\n\t"
+        :
+        : [r8] "i"(REG_OFFSET<IDX_R8>),
+          [r9] "i"(REG_OFFSET<IDX_R9>),
+          [r12] "i"(REG_OFFSET<IDX_R12>),
+          [r13] "i"(REG_OFFSET<IDX_R13>),
+          [r14] "i"(REG_OFFSET<IDX_R14>),
+          [r15] "i"(REG_OFFSET<IDX_R15>),
+          [rdi] "i"(REG_OFFSET<IDX_RDI>),
+          [rsi] "i"(REG_OFFSET<IDX_RSI>),
+          [rbp] "i"(REG_OFFSET<IDX_RBP>),
+          [rbx] "i"(REG_OFFSET<IDX_RBX>),
+          [rdx] "i"(REG_OFFSET<IDX_RDX>),
+          [rax] "i"(REG_OFFSET<IDX_RAX>),
+          [rcx] "i"(REG_OFFSET<IDX_RCX>),
+          [rsp] "i"(REG_OFFSET<IDX_RSP>),
+          [rip] "i"(REG_OFFSET<IDX_RIP>),
+          [fpregs] "i"(FPREGS_OFFSET),
+          [fpregsmem] "i"(FPREGSMEM_OFFSET),
+          [mxcsr] "i"(MXCSR_OFFSET)
+        : "memory"
+    );
+}
+
+[[using gnu: visibility("hidden")]]
+inline auto makecontext(ucontext_t *ucp, void (*func)(), int argc, ...) noexcept -> void {
+    ILIAS_ASSERT(argc >= 0);
+
+    size_t nstack_args = (argc > 6) ? static_cast<size_t>(argc - 6) : 0;
+    size_t idx_uc_link = nstack_args + 1;
+
+    auto *sp = reinterpret_cast<uintptr_t *>(
+        reinterpret_cast<uintptr_t>(ucp->uc_stack.ss_sp) + ucp->uc_stack.ss_size
+    );
+    sp -= nstack_args + 2;
+    sp = reinterpret_cast<uintptr_t *>((reinterpret_cast<uintptr_t>(sp) & ~uintptr_t{15}) - 8);
+
+    using greg_val_t = decltype(ucp->uc_mcontext.gregs[0] + 0);
+
+    ucp->uc_mcontext.gregs[IDX_RIP] = static_cast<greg_val_t>(reinterpret_cast<uintptr_t>(func));
+    ucp->uc_mcontext.gregs[IDX_RBX] = static_cast<greg_val_t>(reinterpret_cast<uintptr_t>(&sp[idx_uc_link]));
+    ucp->uc_mcontext.gregs[IDX_RSP] = static_cast<greg_val_t>(reinterpret_cast<uintptr_t>(sp));
+
+    sp[0] = reinterpret_cast<uintptr_t>(&trampoline);
+    sp[idx_uc_link] = reinterpret_cast<uintptr_t>(ucp->uc_link);
+    sp[idx_uc_link + 1] = reinterpret_cast<uintptr_t>(&_trampoline_tail);
+
+    va_list ap;
+    va_start(ap, argc);
+    for (int i = 0; i < argc; ++i) {
+        auto arg = va_arg(ap, uintptr_t);
+        switch (i) {
+            case 0: ucp->uc_mcontext.gregs[IDX_RDI] = static_cast<greg_val_t>(arg); break;
+            case 1: ucp->uc_mcontext.gregs[IDX_RSI] = static_cast<greg_val_t>(arg); break;
+            case 2: ucp->uc_mcontext.gregs[IDX_RDX] = static_cast<greg_val_t>(arg); break;
+            case 3: ucp->uc_mcontext.gregs[IDX_RCX] = static_cast<greg_val_t>(arg); break;
+            case 4: ucp->uc_mcontext.gregs[IDX_R8]  = static_cast<greg_val_t>(arg); break;
+            case 5: ucp->uc_mcontext.gregs[IDX_R9]  = static_cast<greg_val_t>(arg); break;
+            default: sp[i - 5] = arg; break;
+        }
+    }
+    va_end(ap);
+}
+
+[[using gnu: naked, visibility("hidden")]]
+inline auto swapcontext(ucontext_t * /* oucp */, const ucontext_t * /* ucp */) noexcept -> int {
+    asm(
+        // %rdi = oucp, %rsi = ucp
+
+        // save callee-saved registers into oucp
+        "movq %%rbx, %c[rbx](%%rdi)\n\t"
+        "movq %%rbp, %c[rbp](%%rdi)\n\t"
+        "movq %%r12, %c[r12](%%rdi)\n\t"
+        "movq %%r13, %c[r13](%%rdi)\n\t"
+        "movq %%r14, %c[r14](%%rdi)\n\t"
+        "movq %%r15, %c[r15](%%rdi)\n\t"
+
+        // save argument registers and return value 0 into oucp
+        "movq %%rdi, %c[rdi](%%rdi)\n\t"
+        "movq %%rsi, %c[rsi](%%rdi)\n\t"
+        "movq %%rdx, %c[rdx](%%rdi)\n\t"
+        "movq %%rcx, %c[rcx](%%rdi)\n\t"
+        "movq %%r8,  %c[r8](%%rdi)\n\t"
+        "movq %%r9,  %c[r9](%%rdi)\n\t"
+        "movq $0,    %c[rax](%%rdi)\n\t"
+
+        // save return address (RIP) and caller's RSP into oucp
+        "movq (%%rsp), %%rcx\n\t"
+        "movq %%rcx, %c[rip](%%rdi)\n\t"
+        "leaq 8(%%rsp), %%rcx\n\t"
+        "movq %%rcx, %c[rsp](%%rdi)\n\t"
+
+        // save x87 FPU env and MXCSR into oucp
+        "leaq %c[fpregsmem](%%rdi), %%rcx\n\t"
+        "movq %%rcx, %c[fpregs](%%rdi)\n\t"
+        "fnstenv (%%rcx)\n\t"
+        "fldenv (%%rcx)\n\t"
+        "stmxcsr %c[mxcsr](%%rcx)\n\t"
+
+        // restore x87 FPU env and MXCSR from ucp if fpregs != nullptr
+        "movq %c[fpregs](%%rsi), %%rcx\n\t"
+        "testq %%rcx, %%rcx\n\t"
+        "jz 1f\n\t"
+        "fldenv (%%rcx)\n\t"
+        "ldmxcsr %c[mxcsr](%%rcx)\n"
+        "1:\n\t"
+
+        // restore stack pointer and callee-saved registers from ucp
+        "movq %c[rsp](%%rsi), %%rsp\n\t"
+        "movq %c[rbx](%%rsi), %%rbx\n\t"
+        "movq %c[rbp](%%rsi), %%rbp\n\t"
+        "movq %c[r12](%%rsi), %%r12\n\t"
+        "movq %c[r13](%%rsi), %%r13\n\t"
+        "movq %c[r14](%%rsi), %%r14\n\t"
+        "movq %c[r15](%%rsi), %%r15\n\t"
+
+        // push target RIP onto the new stack for ret
+        "movq %c[rip](%%rsi), %%rcx\n\t"
+        "pushq %%rcx\n\t"
+
+        // restore return value & argument registers (restore %rsi last)
+        "movq %c[rax](%%rsi), %%rax\n\t"
+        "movq %c[rdi](%%rsi), %%rdi\n\t"
+        "movq %c[rdx](%%rsi), %%rdx\n\t"
+        "movq %c[rcx](%%rsi), %%rcx\n\t"
+        "movq %c[r8](%%rsi),  %%r8\n\t"
+        "movq %c[r9](%%rsi),  %%r9\n\t"
+        "movq %c[rsi](%%rsi), %%rsi\n\t"
+
+        "ret\n\t"
+        :
+        : [r8] "i"(REG_OFFSET<IDX_R8>),
+          [r9] "i"(REG_OFFSET<IDX_R9>),
+          [r12] "i"(REG_OFFSET<IDX_R12>),
+          [r13] "i"(REG_OFFSET<IDX_R13>),
+          [r14] "i"(REG_OFFSET<IDX_R14>),
+          [r15] "i"(REG_OFFSET<IDX_R15>),
+          [rdi] "i"(REG_OFFSET<IDX_RDI>),
+          [rsi] "i"(REG_OFFSET<IDX_RSI>),
+          [rbp] "i"(REG_OFFSET<IDX_RBP>),
+          [rbx] "i"(REG_OFFSET<IDX_RBX>),
+          [rdx] "i"(REG_OFFSET<IDX_RDX>),
+          [rax] "i"(REG_OFFSET<IDX_RAX>),
+          [rcx] "i"(REG_OFFSET<IDX_RCX>),
+          [rsp] "i"(REG_OFFSET<IDX_RSP>),
+          [rip] "i"(REG_OFFSET<IDX_RIP>),
+          [fpregs] "i"(FPREGS_OFFSET),
+          [fpregsmem] "i"(FPREGSMEM_OFFSET),
+          [mxcsr] "i"(MXCSR_OFFSET)
+        : "memory"
+    );
+}
+
+// NOLINTEND
+
 #elif defined(__aarch64__)
 
+// MARK: aarch64
 // https://github.com/kaniini/libucontext/tree/master/arch/aarch64
 /*
  * REG_SZ                = 8
@@ -59,8 +404,6 @@ using ::setcontext;
  * PSTATE_OFFSET          = 448
  * FPSIMD_CONTEXT_OFFSET  = 464
  */
-
-inline namespace {
 
 // NOLINTBEGIN
 // Offsets
@@ -342,12 +685,11 @@ inline auto swapcontext(ucontext_t *oucp, ucontext_t *ucp) noexcept -> int {
 
 // NOLINTEND
 
-} // namespace
-
 #else
 	#error "ucontext doesn't support on current platform"
-#endif // defined(__ANDROID__)
+#endif // ILIAS_NO_UCONTEXT_OP
 
+} // namespace
 } // namespace sys
 
 ILIAS_NS_END

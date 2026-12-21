@@ -8,10 +8,10 @@
     #include <ilias/detail/win32defs.hpp>
 #else
     #include <sys/syscall.h> // pidfd
-    #include <sys/poll.h> // POLLIN
     #include <unistd.h> // pipe, vfork, execve
     #include <csignal> // SIGCHLD
     #include <cerrno>
+    #include <poll.h> // POLLIN
     #include "pidfd.hpp" // pidfd and fallback
 #endif // _WIN32
 

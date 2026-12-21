@@ -61,13 +61,13 @@
 
 // Impl TRYX...
 #define ILIAS_BASIC_TRYX(tmp, ret, ...)                    \
-    ({                                                     \
+    (__extension__({                                       \
         auto &&tmp = (__VA_ARGS__);                        \
         if (!tmp) [[unlikely]] {                           \
             ret ::ilias::detail::makeErr(std::move(tmp));  \
         }                                                  \
         std::move(*tmp);                                   \
-    })
+    }))
 
 /**
  * @brief Unwrap an expected/optional value inside a coroutine and bind it to a local variable.

@@ -108,13 +108,13 @@ module;
     #include <sys/uio.h>
 
     #include <sys/socket.h>
-    #include <sys/poll.h>
     #include <sys/un.h>
     #include <netinet/udp.h>
     #include <netinet/tcp.h>
     #include <netinet/in.h>
     #include <arpa/inet.h>
     #include <netdb.h>
+    #include <poll.h>
 
     #include <sys/epoll.h>
 #endif

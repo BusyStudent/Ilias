@@ -23,12 +23,12 @@ auto GaiCategory::name() const noexcept -> const char * {
     return "getaddrinfo";
 }
 
-auto GaiCategory::message(int code) const -> std::string {
+auto GaiCategory::message(int value) const -> std::string {
     
 #if defined(_WIN32) // In windows, the getaddrinfo return Win32 error codes
-    return SystemError(code).toString();
+    return SystemError(value).toString();
 #else
-    return ::gai_strerror(code);
+    return ::gai_strerror(value);
 #endif
 
 }
@@ -58,11 +58,11 @@ auto AddressInfo::fromHostnameBlocking(std::string_view name, std::string_view s
         nullptr
     );
 #else
-    auto _name = std::string {name};
-    auto _service = std::string {service};
-    auto _servicePtr = _service.empty() ? nullptr : _service.c_str();
-    err = ::getaddrinfo(_name.c_str(), _servicePtr, hints ? &hints.value() : nullptr, &info);
-#endif
+    std::string nameStr{name};
+    std::string serviceStr{service};
+    const auto *servicePtr = serviceStr.empty() ? nullptr : serviceStr.c_str();
+    err = ::getaddrinfo(nameStr.c_str(), servicePtr, hints ? &hints.value() : nullptr, &info);
+#endif // _WIN32
 
     if (err != 0) {
 
@@ -70,7 +70,7 @@ auto AddressInfo::fromHostnameBlocking(std::string_view name, std::string_view s
         if (err == EAI_SYSTEM) {
             return Err(SystemError::fromErrno());
         }
-#endif
+#endif // EAI_SYSTEM
 
         return Err(GaiError(err));
     }
@@ -154,13 +154,13 @@ auto AddressInfo::fromHostname(std::string_view name, std::string_view service, 
         co_return co_await awaiter;
     }
 
-#elif defined(__linux) && defined(__GLIBC__) //< GNU Linux with glibc, use getaddrinfo_a
-    auto _name = std::string {name};
-    auto _service = std::string {service};
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34)) // glibc >= 2.34, use getaddrinfo_a
+    std::string nameStr{name};
+    std::string serviceStr{service};
 
     ::gaicb request {
-        .ar_name = _name.c_str(),
-        .ar_service = _service.empty() ? nullptr : _service.c_str(),
+        .ar_name = nameStr.c_str(),
+        .ar_service = serviceStr.empty() ? nullptr : serviceStr.c_str(),
         .ar_request = hints ? &hints.value() : nullptr
     };
     struct Awaiter {
@@ -172,7 +172,7 @@ auto AddressInfo::fromHostname(std::string_view name, std::string_view service, 
             event.sigev_notify = SIGEV_THREAD; //< Use callback
             event.sigev_value.sival_ptr = this;
             event.sigev_notify_function = [](::sigval val) {
-                auto self = static_cast<Awaiter *>(val.sival_ptr);
+                auto *self = static_cast<Awaiter *>(val.sival_ptr);
                 self->handle.schedule();
             };
             int ret = ::getaddrinfo_a(GAI_NOWAIT, &cb, 1, &event);
@@ -182,7 +182,7 @@ auto AddressInfo::fromHostname(std::string_view name, std::string_view service, 
             }
         }
 
-        auto await_resume() -> IoResult<AddressInfo> {
+        auto await_resume() const -> IoResult<AddressInfo> {
             auto err = ::gai_error(cb);
             if (err != 0) {
                 return Err(GaiError(err));
@@ -190,7 +190,7 @@ auto AddressInfo::fromHostname(std::string_view name, std::string_view service, 
             return AddressInfo(cb->ar_result);
         }
 
-        auto onStopRequested() -> void {
+        auto onStopRequested() const -> void {
             [[maybe_unused]] auto ret = ::gai_cancel(cb);
         }
 
@@ -200,12 +200,12 @@ auto AddressInfo::fromHostname(std::string_view name, std::string_view service, 
         runtime::StopRegistration reg;
     };
     co_return co_await Awaiter { .cb = &request };
-#endif
+#endif // __GLIBC__
 
     // Fallback to the synchronous version for platforms other than Windows and GNU/Linux.
     // This is because no native asynchronous implementation is available for these platforms.
     // We use thread pool to execute the blocking call.
-    co_return co_await blocking([=]() {
+    co_return co_await blocking([&]() {
         return fromHostnameBlocking(name, service, hints);
     });
 }

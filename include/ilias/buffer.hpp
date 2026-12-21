@@ -78,7 +78,7 @@ concept IntoMutableBuffer = requires(T &t) {
  */
 template <typename T>
 concept MemExpendable = requires(T &t) {
-    t.resize(size_t {0});  
+    t.resize(size_t{0});
 };
 
 /**
@@ -157,8 +157,8 @@ inline auto makeBuffer(void *buf, size_t n) noexcept -> MutableBuffer {
  * @return auto 
  */
 template <IntoSpan T>
-inline auto makeBuffer(const T &object) {
-    auto span = std::span {object};
+inline auto makeBuffer(const T &object) noexcept {
+    std::span span{object};
     return makeBuffer(span.data(), span.size_bytes());
 }
 
@@ -170,8 +170,8 @@ inline auto makeBuffer(const T &object) {
  * @return auto 
  */
 template <IntoSpan T>
-inline auto makeBuffer(T &object) {
-    auto span = std::span {object};
+inline auto makeBuffer(T &object) noexcept {
+    std::span span{object};
     return makeBuffer(span.data(), span.size_bytes());
 }
 
