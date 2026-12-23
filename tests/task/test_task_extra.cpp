@@ -137,7 +137,7 @@ ILIAS_TEST(Task, WhenAnySequence) {
         EXPECT_TRUE(result < 10 && result >= 0);
     } // Test empty vector
     {
-        EXPECT_THROW(co_await whenAny(std::vector<Task<void> > {}), std::invalid_argument);
+        EXPECT_THROW(co_await whenAny(std::vector<Task<void> >{}), std::invalid_argument);
     }
 }
 

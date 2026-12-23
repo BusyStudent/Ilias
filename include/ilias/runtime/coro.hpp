@@ -23,6 +23,9 @@ namespace runtime {
 ILIAS_API extern auto allocate(std::size_t n) -> void *;
 ILIAS_API extern auto deallocate(void *ptr, std::size_t n) noexcept -> void;
 
+// Forward declarations
+class CoroPromise;
+
 // Helper class to switch between coroutines
 class SwitchCoroutine {
 public:
@@ -33,6 +36,31 @@ public:
     constexpr auto await_resume() noexcept {}
 private:
     std::coroutine_handle<> mHandle;
+};
+
+// Helper class to suspend the coroutine at the beginning
+class InitialSuspend {
+public:
+    constexpr InitialSuspend(CoroPromise &promise) : mPromise(promise) {}
+
+    constexpr auto await_ready() noexcept { return false; }
+    constexpr auto await_suspend(std::coroutine_handle<> handle) noexcept {}
+    auto await_resume() noexcept;
+private:
+    CoroPromise &mPromise;
+};
+
+// Helper class to suspend the coroutine at the end, and switch to previous
+class FinalSuspend {
+public:
+    constexpr FinalSuspend(CoroPromise &promise) : mPromise(promise) {}
+
+    constexpr auto await_ready() noexcept { return false; }
+    auto await_suspend(std::coroutine_handle<> handle) noexcept;
+    [[noreturn]]
+    auto await_resume() noexcept { ILIAS_UNREACHABLE(); } // UNREACHABLE here, we can't resume an done coroutine
+private:
+    CoroPromise &mPromise;
 };
 
 // See https://devblogs.microsoft.com/oldnewthing/20220103-00/?p=106109
@@ -114,7 +142,7 @@ public:
     CoroContext(const CoroContext &) = delete;
     CoroContext(std::nostopstate_t) : mStopSource(std::nostopstate) {}
 
-    // Request to stop the coroutine
+    // Request to stop the coroutine, It is not MT-safe
     ILIAS_API
     auto stop() noexcept -> bool;
 
@@ -187,29 +215,12 @@ public:
     CoroPromise() = default;
 
     // std coroutine interface
-    auto initial_suspend() noexcept { // NOLINT
-        struct Awaiter {
-            constexpr
-            auto await_ready() noexcept { return false; }
-            auto await_suspend(std::coroutine_handle<>) noexcept {}
-            auto await_resume() const noexcept { return self.init(); }
-            CoroPromise &self;
-        };
-        return Awaiter{*this};
+    auto initial_suspend() noexcept -> InitialSuspend { // NOLINT
+        return {*this};
     }
 
-    auto final_suspend() noexcept { // NOLINT
-        struct Awaiter {
-            constexpr
-            auto await_ready() noexcept { return false; }
-            auto await_suspend(std::coroutine_handle<>) const noexcept { return self.final(); }
-            [[noreturn]]
-            auto await_resume() noexcept { // UNREACHABLE here, we can't resume an done coroutine
-                ILIAS_UNREACHABLE(); // LCOV_EXCL_LINE
-            }
-            CoroPromise &self;
-        };
-        return Awaiter{*this};
+    auto final_suspend() noexcept -> FinalSuspend { // NOLINT
+        return {*this};
     }
 
     auto unhandled_exception() noexcept -> void { // NOLINT
@@ -288,6 +299,8 @@ protected: // protected ...
     [[ILIAS_NO_UNIQUE_ADDRESS]] // The CaptureSource will be std::monostate if disabled, so add it
     CaptureSource           mCreation; // The source of the coroutine creation
     std::coroutine_handle<> mPrevAwaiting = std::noop_coroutine(); // write by Generator :(
+friend class InitialSuspend;
+friend class FinalSuspend;
 friend class CoroHandle;
 };
 
@@ -415,6 +428,15 @@ private:
     CoroPromise            *mPromise = nullptr; // The promise of the coroutine
 #endif // ILIAS_USE_CORO_ABI
 };
+
+// Impl
+inline auto InitialSuspend::await_resume() noexcept {
+    return mPromise.init();
+}
+
+inline auto FinalSuspend::await_suspend(std::coroutine_handle<>) noexcept {
+    return mPromise.final();
+}
 
 } // namespace runtime
 

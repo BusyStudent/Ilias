@@ -1,5 +1,4 @@
 #include <ilias/task/thread.hpp> // Thread
-#include <ilias/task/spawn.hpp> // spawn
 #include <ilias/platform.hpp> // PlatformContext
 #include <type_traits> // std::is_same_v
 #include <utility> // std::exchange
@@ -16,28 +15,26 @@ using namespace task;
 // MARK: Thread
 auto ThreadBase::start() -> void {
     if (!mCreateExecutor) {
-        setExecutor<PlatformContext>();
+        setExecutorType<PlatformContext>();
     }
-    mThread = std::thread{[this]() {
+    std::thread thread{[this]() {
         // Make the executor
-        auto executor = mCreateExecutor();
-        executor->install();
-
-        // Start
         ILIAS_TRY_EXCEPTION {
-            auto taskHandle = spawn(mInvoke(*this));
-            runtime::StopCallback cb{mSource.get_token(), [&, stopHandle = taskHandle.stopHandle()]() {
-                // Forward the stop to the task
-                executor->schedule([&]() {
-                    stopHandle.stop();
-                }); // We need call it on the current thread
+            auto executor = mCreateExecutor();
+            executor->install();
+
+            // Start
+            this->mContext.setExecutor(*executor);
+
+            // Bind the stop callback
+            runtime::StopCallback callback{mSource.get_token(), [this]() {
+                this->mContext.stop(); // Forward it
             }};
 
-            // Wait done
-            taskHandle.wait();
+            mInvoke(*this);
         }
-        ILIAS_CATCH (...) {
-            mException = ExceptionPtr::currentException();
+        ILIAS_CATCH(...) {
+            mException = runtime::ExceptionPtr::currentException();
         }
 
         // Ok try wakeup the awaiter
@@ -51,26 +48,27 @@ auto ThreadBase::start() -> void {
             return;
         }
         caller.executor().schedule([caller, this]() { // Back to the caller thread
-            if (mSource.stop_requested() && caller.isStopRequested()) {
+            if (this->mContext.isStopped() && caller.isStopRequested()) {
                 caller.setStopped();
                 return;
             }
             caller.resume();
         });
     }};
+    mThread.swap(thread);
 }
 
 auto ThreadBase::setName(std::string_view name) -> void {
 
 #if defined(_WIN32)
-    using T = std::thread::native_handle_type;
-    auto winHandle = [](auto handle) -> HANDLE {
+    HANDLE winHandle = [](auto handle) {
+        using T = std::thread::native_handle_type;
         if constexpr (std::is_same_v<T, HANDLE>) { // MSVC and libc++'s Win32 backend
             return handle;
         }
 #if defined(__MINGW32__) && defined(__WINPTHREADS_VERSION)
         // MinGW can also use a Win32 backend, which does not expose pthread APIs.
-        else if constexpr (std::is_same_v<T, pthread_t>) {
+        else if constexpr (std::is_same_v<T, ::pthread_t>) {
             return ::pthread_gethandle(handle);
         }
 #endif // __MINGW32__ && __WINPTHREADS_VERSION

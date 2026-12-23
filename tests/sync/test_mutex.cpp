@@ -62,7 +62,7 @@ ILIAS_TEST(Sync, MutexCrossThread) {
     Mutex mtx;
     int value = 0;
 
-    auto callable = [&]() -> Thread<void> {
+    auto callable = [&]() -> Task<void> {
         for (int i = 0; i < 100000; ++i) {
             auto lock = co_await mtx.lock();
             value += 1;
@@ -75,7 +75,7 @@ ILIAS_TEST(Sync, MutexCrossThread) {
         }
     };
 
-    auto thread = callable();
+    auto thread = Thread{callable()};
     auto thread2 = std::thread(callable2);
     
     for (int i = 0; i < 100000; ++i) {

@@ -100,6 +100,9 @@ class Task;
 template <typename T = void>
 class Fiber;
 
+template <typename T = void>
+class Thread;
+
 template <typename T>
 class Generator;
 

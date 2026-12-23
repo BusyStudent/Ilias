@@ -29,6 +29,7 @@ namespace task {
 using runtime::StopToken;
 using runtime::StopSource;
 using runtime::CoroHandle;
+using runtime::CoroContext;
 using runtime::Executor;
 using runtime::ExceptionPtr;
 
@@ -59,7 +60,7 @@ public:
             mSource.request_stop();
             mThread.join();
         } 
-        return mDestroy(this); 
+        return mDestroy(*this); 
     }
 
     // Try suspend the caller, return false if the thread is already completed.
@@ -72,9 +73,9 @@ public:
         return true;
     }
 
-    // Set the executor used in the thread
+    // Set the executor type used in the thread
     template <typename T>
-    auto setExecutor() noexcept -> void {
+    auto setExecutorType() noexcept -> void {
         mCreateExecutor = []() -> std::unique_ptr<Executor> {
             return std::make_unique<T>();
         };
@@ -91,9 +92,11 @@ protected:
     ~ThreadBase() = default;
 
     std::unique_ptr<Executor> (*mCreateExecutor)() = nullptr; // Create the executor (nullptr on builtin, the PlatformContext)
-    Task<void> (*mInvoke)(ThreadBase &self) = nullptr; // Call the task
-    void       (*mDestroy)(ThreadBase *self) = nullptr; // Destroy the thread state
+    void       (*mInvoke)(ThreadBase &self) = nullptr; // Call the operation
+    void       (*mDestroy)(ThreadBase &self) noexcept = nullptr; // Destroy the thread state
+    [[ILIAS_NO_UNIQUE_ADDRESS]] // Empty when no exception
     ExceptionPtr mException; // The exception that the invoke throwed
+    CoroContext  mContext;   // The context of the coroutine
 private:
     StopSource   mSource;
     CoroHandle   mHandle; // For the coroutine who await this thread
@@ -110,8 +113,46 @@ public:
         mException.rethrowIfAny();
         return std::move(mValue);
     }
-protected:
+
+    auto invoke(Task<T> task) -> void {
+        auto &context = this->mContext;
+        auto handle = TaskHandle<T>{task._handle()};
+
+        // Configure
+        context.setUserdata(&mLoopSource);
+        context.setStoppedHandler(&ThreadState::onCompletion);
+        handle.setCompletionHandler(&ThreadState::onCompletion);
+        handle.setContext(context);
+
+        // Start it
+        handle.resume();
+
+        if (!handle.done()) {
+            // Enter eventloop
+            context.executor().run(mLoopSource.get_token());
+        }
+        if (context.isStopped()) {
+            return;
+        }
+        ILIAS_ASSERT(handle.done(), "Task should be done when the eventloop exit");
+
+        // Store the result
+        this->mException = handle.takeException();
+        if (this->mException) { // Exception happended
+            return;
+        }
+        this->mValue = makeOption([&]() -> decltype(auto) {
+            return handle.value();
+        });
+    }
+private:
+    static auto onCompletion(CoroContext &_self) noexcept -> void {
+        auto *source = static_cast<StopSource *>(_self.userdata());
+        source->request_stop();
+    }
+
     Option<T> mValue; // the return value of the task
+    StopSource mLoopSource;
 };
 
 template <typename Fn, typename ...Args> requires (std::invocable<Fn, Args...>)
@@ -122,23 +163,39 @@ public:
         this->mDestroy = &ThreadCallable::onDestroy;
     }
 private:
-    static auto onInvoke(ThreadBase &_self) -> Task<void> {
+    static auto onInvoke(ThreadBase &_self) -> void {
         auto &self = static_cast<ThreadCallable &>(_self);
-        if constexpr (std::is_same_v<decltype(self.mValue), Option<void> >) {
-            co_await std::apply(self.mFn, self.mArgs);
-            self.mValue.emplace(); // We are done here
-        }
-        else {
-            self.mValue = co_await std::apply(self.mFn, self.mArgs);
-        }
+        return self.invoke(std::apply(self.mFn, self.mArgs));
     }
 
-    static auto onDestroy(ThreadBase *self) -> void {
-        delete static_cast<ThreadCallable *>(self);
+    static auto onDestroy(ThreadBase &self) noexcept -> void {
+        delete static_cast<ThreadCallable *>(&self);
     }
 
     Fn                  mFn;
     std::tuple<Args...> mArgs;
+    StopSource          mLoopSource; // Used to stop the eventloop
+};
+
+template <typename T>
+class ThreadTask final : public ThreadState<T> {
+public:
+    ThreadTask(Task<T> task) : mTask(std::move(task)) {
+        ILIAS_ASSERT(mTask, "Task should not be null");
+        this->mInvoke = &ThreadTask::onInvoke;
+        this->mDestroy = &ThreadTask::onDestroy;
+    }
+private:
+    static auto onInvoke(ThreadBase &_self) -> void {
+        auto &self = static_cast<ThreadTask &>(_self);
+        return self.invoke(std::move(self.mTask));
+    }
+
+    static auto onDestroy(ThreadBase &self) noexcept -> void {
+        delete static_cast<ThreadTask *>(&self);
+    }
+
+    Task<T> mTask;
 };
 
 // The RAII object that holds the thread handle
@@ -160,7 +217,9 @@ public:
             return false;
         }
         // Forward the stop request to the thread
-        mRegistration.register_<&ThreadBase::stop>(caller.stopToken(), mHandle.get());
+        mRegistration.register_(caller.stopToken(), [this]() noexcept {
+            mHandle->stop();
+        });
         return true;
     }
 
@@ -194,15 +253,8 @@ class UseExecutor {};
 template <typename T>
 class Thread {
 public:
-    /**
-     * @brief Allow to use `auto fn() -> Thread<void> { co_return; }`
-     * 
-     */
-    using promise_type = task::TaskPromise<T>;
-
     Thread(Thread &&) = default;
     Thread() = default;
-    ~Thread() = default;
 
     /**
      * @brief Start an new thread by given callable and args
@@ -224,20 +276,30 @@ public:
      */
     template <typename E, typename Fn, typename ...Args> requires (std::invocable<Fn, Args...>)
     explicit Thread(UseExecutor<E>, Fn fn, Args &&...args) : mHandle(new task::ThreadCallable<Fn, Args...>(std::move(fn), std::forward<Args>(args)...)) {
-        mHandle->template setExecutor<E>();
+        mHandle->template setExecutorType<E>();
         mHandle->start();
     }
 
     /**
      * @brief Start an new thread by given task
-     * @note We didn't add explicit to support `auto fn() -> Thread<void> { co_return; }` this usecase
      * 
      * @param task The task to run in a new thread
      */
-    Thread(Task<T> task) : Thread([t = std::move(task)]() mutable {
-        ILIAS_ASSERT(t, "Can't create a thread with invalid task");
-        return std::move(t);
-    }) {}
+    explicit Thread(Task<T> task) : mHandle(new task::ThreadTask<T>(std::move(task))) {
+        mHandle->start();
+    }
+
+    /**
+     * @brief Start an new thread by given task, with specific executor
+     * 
+     * @tparam E The executor type
+     * @param task The task to run in a new thread
+     */
+    template <typename E>
+    explicit Thread(UseExecutor<E>, Task<T> task) : mHandle(new task::ThreadTask<T>(std::move(task))) {
+        mHandle->template setExecutorType<E>();
+        mHandle->start();
+    }
 
     /**
      * @brief Check the thread is joinable
@@ -300,6 +362,8 @@ public:
      */
     explicit operator bool() const noexcept { return joinable(); }
 private:
+    Thread(task::ThreadState<T> *state) : mHandle(state) {}
+
     task::ThreadHandle<T> mHandle;
 };
 
@@ -311,6 +375,9 @@ Thread(UseExecutor<E>, Fn fn, Args &&...args) -> Thread<typename std::invoke_res
 
 template <typename T>
 Thread(Task<T>) -> Thread<T>;
+
+template <typename E, typename T>
+Thread(UseExecutor<E>, Task<T>) -> Thread<T>;
 
 template <typename E>
 auto useExecutor() -> UseExecutor<E> {

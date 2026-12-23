@@ -7,7 +7,7 @@ using namespace task;
 
 // MARK: TaskSpawn
 TaskSpawnContextBase::TaskSpawnContextBase(TaskHandle<> task, CaptureSource source) : TaskContext(task) {
-    auto executor = runtime::Executor::currentThread();
+    auto *executor = runtime::Executor::currentThread();
     ILIAS_ASSERT(executor, "The current thread has no executor");
 
     // Bind the task to self

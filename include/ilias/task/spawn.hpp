@@ -21,6 +21,10 @@
 
 ILIAS_NS_BEGIN
 
+// Forward declaration
+ILIAS_EXPORT
+class FireAndForget;
+
 namespace task {
 
 // Some containers
@@ -196,6 +200,62 @@ public:
     }
 };
 
+// Promise for auto fn() -> FireAndForget
+class FireAndForgetPromise final : public TaskPromiseBase<void> {
+public:
+    FireAndForgetPromise() {
+        // Bind the executor to the context
+        auto *executor = runtime::Executor::currentThread();
+        ILIAS_ASSERT(executor, "Should have a executor");
+        mContext.setExecutor(*executor);
+
+        // Bind the context
+        auto self = std::coroutine_handle<FireAndForgetPromise>::from_promise(*this);
+        CoroHandle handle{self};
+        handle.setContext(mContext);
+    }
+
+    // Lazy it
+    template <typename T = FireAndForget>
+    auto get_return_object() -> T {
+        return {};
+    }
+
+    // We intend to override it, add extra start code and cleanup code here
+    // NOLINTBEGIN(bugprone-derived-method-shadowing-base-method)
+    auto initial_suspend() noexcept {
+        using runtime::InitialSuspend;
+
+        struct Awaiter : InitialSuspend {
+            using InitialSuspend::InitialSuspend;
+
+            auto await_suspend(std::coroutine_handle<> self) noexcept {
+                InitialSuspend::await_suspend(self);
+                return self;
+            }
+        };
+        return Awaiter{*this};
+    }
+
+    auto final_suspend() noexcept {
+        using runtime::FinalSuspend;
+
+        struct Awaiter : FinalSuspend {
+            using FinalSuspend::FinalSuspend;
+
+            auto await_suspend(std::coroutine_handle<> self) noexcept {
+                auto h = FinalSuspend::await_suspend(self);
+                h.resume();
+                self.destroy(); // Destroy self
+            }
+        };
+        return Awaiter{*this};
+    }
+    // NOLINTEND(bugprone-derived-method-shadowing-base-method)
+private:
+    CoroContext mContext{std::nostopstate}; // The context of the coro, bundle it
+};
+
 } // namespace task
 
 ILIAS_EXPORT_BEGIN
@@ -364,9 +424,9 @@ inline auto spawnBlocking(Fn fn, runtime::CaptureSource source = {}) -> WaitHand
 // Special types for just spawn a task and forget about it, useful in callback or Qt slots
 class FireAndForget final {
 public:
-    using promise_type = Task<void>::promise_type;
+    using promise_type = task::FireAndForgetPromise;
 
-    FireAndForget(Task<void> task) { spawn(std::move(task)); }
+    FireAndForget() = default;
 };
 
 ILIAS_EXPORT_END

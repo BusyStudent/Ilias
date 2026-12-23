@@ -5,7 +5,7 @@
 #include <iostream>
 
 namespace {
-    std::string_view SHELL = 
+    constexpr std::string_view SHELL = 
 #ifdef _WIN32
         "powershell"
 #else
@@ -34,12 +34,12 @@ ILIAS_TEST(Process, Spawn) {
 #endif
 
     EXPECT_TRUE(output);
-    std::cout << output->cout << std::endl;
+    std::cout << output->cout << '\n';
 }
 
 ILIAS_TEST(Process, KillOnDestroy) {
     using namespace std::literals;
-    Process::Builder{SHELL}
+    auto _ = Process::Builder{SHELL}
         .killOnDestroy(true)
         .spawn();
     co_await ilias::sleep(10ms); // Give the runtime sometime to clean up
