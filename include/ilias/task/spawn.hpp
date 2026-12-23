@@ -215,7 +215,6 @@ public:
         handle.setContext(mContext);
     }
 
-    // Lazy it
     template <typename T = FireAndForget>
     auto get_return_object() -> T {
         return {};
@@ -229,9 +228,10 @@ public:
         struct Awaiter : InitialSuspend {
             using InitialSuspend::InitialSuspend;
 
-            auto await_suspend(std::coroutine_handle<> self) noexcept {
+            // Keep the body in the resume function and avoid the MSVC self-transfer bug.
+            auto await_suspend(std::coroutine_handle<> self) noexcept -> void {
                 InitialSuspend::await_suspend(self);
-                return self;
+                self.resume();
             }
         };
         return Awaiter{*this};

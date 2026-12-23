@@ -39,9 +39,12 @@ ILIAS_TEST(Process, Spawn) {
 
 ILIAS_TEST(Process, KillOnDestroy) {
     using namespace std::literals;
-    auto _ = Process::Builder{SHELL}
-        .killOnDestroy(true)
-        .spawn();
+    {
+        auto proc = Process::Builder{SHELL}
+            .killOnDestroy(true)
+            .spawn();
+        EXPECT_TRUE(proc);
+    }
     co_await ilias::sleep(10ms); // Give the runtime sometime to clean up
 }
 
